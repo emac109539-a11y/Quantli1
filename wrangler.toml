@@ -1,0 +1,13 @@
+name = "quantli"
+compatibility_date = "2024-09-23"
+pages_build_output_dir = "."
+
+# D1 binding (the code references env.DB). Create the DB, then paste its id:
+#   wrangler d1 create quantli
+[[d1_databases]]
+binding = "DB"
+database_name = "quantli"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Secrets are NOT stored here. Set them with `wrangler pages secret put <NAME>`
+# (production) or in .dev.vars (local). See .dev.vars.example.

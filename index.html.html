@@ -1,0 +1,1742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Quantli — Market Intelligence & Alerts</title>
+<!--
+  ============================================================================
+  QUANTLI — PRODUCTION-SHAPED FRONTEND (single file)
+  ----------------------------------------------------------------------------
+  This is the PRESENTATION CLIENT only. It talks exclusively to your own
+  backend at /api/* — never to a CORS proxy, and it never holds an upstream
+  data-provider API key. That is what fixes the CORS/key-exposure problem:
+  the browser only ever speaks to same-origin /api/*, and your server speaks
+  to the data providers.
+
+  DEPLOY: drop this file in as index.html on Cloudflare Pages and deploy the
+  sibling /functions directory as Pages Functions. All paths are relative and
+  every data call is same-origin (/api/*) — no file:/// paths, no CORS proxy,
+  no API keys in the browser. Hash routes (#dashboard, #markets, …) work on
+  refresh because everything is served from index.html.
+
+  RUN IN DEMO MODE:
+    USE_MOCK = true  -> a clearly-labeled in-file mock backend answers every
+                        /api/* call with sample data, and a "Demo Mode" banner
+                        is shown. Mock data is never presented as live.
+
+  GO LIVE:
+    USE_MOCK = false -> every api.* call hits ${API_BASE}/api/... with the
+                        session cookie. If the backend isn't wired up yet the
+                        app shows a clean "Backend not connected yet" screen
+                        instead of breaking. Build the endpoints in /functions.
+
+  HONESTY:
+    - Mock data is badged "MOCK" and never presented as live.
+    - Signals are computed from real indicator math (SMA/RSI/vol/volume),
+      not random/seeded scores. In production the SERVER computes them; here
+      the mock layer computes them from mock OHLCV so the demo is truthful.
+    - Every signal + alert carries source citations and a disclaimer.
+    - Labels are neutral technical context ("Oversold-leaning", "Balanced"),
+      never "BUY"/"SELL". This is educational context, not financial advice.
+
+  SECURITY:
+    - No user-supplied string is ever written via innerHTML. All dynamic
+      content is built with createElement + textContent (see el()).
+  ============================================================================
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#070A10;
+    --bg-elev:#0B0F19;
+    --surface:#0F1521;
+    --surface-2:#141C2C;
+    --border:rgba(255,255,255,.075);
+    --border-strong:rgba(255,255,255,.14);
+    --text:#EAF0F7;
+    --text-dim:#8A97A8;
+    --text-mute:#5C6779;
+    --brand:#3DDC97;
+    --brand-soft:rgba(61,220,151,.12);
+    --brand-dim:#06281B;
+    --blue:#5B9DFF;
+    --up:#3DDC97;
+    --up-soft:rgba(61,220,151,.13);
+    --down:#FF8A8A;
+    --down-soft:rgba(255,138,138,.13);
+    --warn:#E8B84B;
+    --warn-soft:rgba(232,184,75,.12);
+    --radius:14px;
+    --radius-sm:9px;
+    --mono:'JetBrains Mono','SF Mono','Roboto Mono',ui-monospace,Menlo,monospace;
+    --serif:'Fraunces',Georgia,serif;
+    --sans:'Hanken Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+    --shadow:0 8px 28px rgba(0,0,0,.4);
+    --side-w:236px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:var(--sans);
+    background:
+      radial-gradient(900px 520px at 84% -8%,rgba(61,220,151,.10),transparent 62%),
+      radial-gradient(760px 480px at 6% 4%,rgba(91,157,255,.09),transparent 60%),
+      var(--bg);
+    color:var(--text);
+    font-size:14px;
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    overflow:hidden;
+  }
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .pos{color:var(--up)}
+  .neg{color:var(--down)}
+  .dim{color:var(--text-dim)}
+  .mute{color:var(--text-mute)}
+  button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+  input,select{font-family:inherit;color:inherit}
+  a{color:var(--brand);text-decoration:none}
+  a:hover{text-decoration:underline}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:8px;border:2px solid var(--bg)}
+  :focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:4px}
+
+  /* ---------- App shell ---------- */
+  .app{display:grid;grid-template-columns:var(--side-w) 1fr;height:100vh}
+
+  .sidebar{
+    background:var(--bg-elev);border-right:1px solid var(--border);
+    display:flex;flex-direction:column;min-height:0;
+  }
+  .brand{
+    display:flex;align-items:center;gap:10px;padding:18px 20px;
+    border-bottom:1px solid var(--border);
+  }
+  .brand-mark{
+    width:30px;height:30px;flex:0 0 auto;
+    display:grid;place-items:center;
+  }
+  .brand-mark svg{width:30px;height:30px;display:block}
+  .brand-name{font-family:var(--serif);font-weight:600;letter-spacing:-.3px;font-size:18px}
+  .brand-tag{font-size:10.5px;color:var(--text-mute);letter-spacing:.4px;text-transform:uppercase}
+  .nav{padding:10px;overflow-y:auto;flex:1;min-height:0}
+  .nav-label{font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--text-mute);padding:14px 12px 6px}
+  .nav-item{
+    display:flex;align-items:center;gap:11px;width:100%;text-align:left;
+    padding:9px 12px;border-radius:var(--radius-sm);color:var(--text-dim);
+    font-weight:500;font-size:13.5px;margin-bottom:1px;transition:background .12s,color .12s;
+  }
+  .nav-item:hover{background:var(--surface);color:var(--text)}
+  .nav-item.active{background:var(--brand-soft);color:var(--text)}
+  .nav-item .ic{width:17px;height:17px;flex:0 0 auto;opacity:.85}
+  .nav-item.active .ic{opacity:1;color:var(--brand)}
+  .nav-badge{margin-left:auto;background:var(--down);color:#fff;font-size:10px;font-weight:600;border-radius:9px;padding:1px 6px;min-width:17px;text-align:center}
+  .nav-lock{margin-left:auto;font-size:10px;color:var(--text-mute)}
+  .side-foot{padding:12px;border-top:1px solid var(--border)}
+
+  /* ---------- Main ---------- */
+  .main{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .topbar{
+    display:flex;align-items:center;gap:14px;height:54px;flex:0 0 auto;
+    padding:0 20px;border-bottom:1px solid var(--border);background:var(--bg-elev);
+  }
+  .menu-btn{display:none}
+  .ticker-wrap{flex:1;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent)}
+  .ticker{display:inline-flex;gap:26px;white-space:nowrap;animation:scroll 60s linear infinite;padding-left:100%}
+  @keyframes scroll{to{transform:translateX(-50%)}}
+  .ticker:hover{animation-play-state:paused}
+  .tick{display:inline-flex;align-items:center;gap:7px;font-size:12.5px}
+  .tick-sym{color:var(--text-dim);font-weight:500}
+  .tick-px{font-family:var(--mono)}
+  .top-actions{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+  .icon-btn{position:relative;width:36px;height:36px;border-radius:9px;display:grid;place-items:center;color:var(--text-dim);border:1px solid transparent}
+  .icon-btn:hover{background:var(--surface);color:var(--text);border-color:var(--border)}
+  .icon-btn .dot{position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--down);border:2px solid var(--bg-elev)}
+  .avatar{width:34px;height:34px;border-radius:50%;background:var(--surface-2);border:1px solid var(--border);display:grid;place-items:center;font-weight:600;font-size:13px;color:var(--brand)}
+
+  .content{flex:1;overflow-y:auto;min-height:0;padding:24px}
+  .container{max-width:1240px;margin:0 auto}
+
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+  .page-title{font-family:var(--serif);font-size:24px;font-weight:600;letter-spacing:-.4px}
+  .page-sub{color:var(--text-dim);font-size:13px;margin-top:3px}
+
+  /* ---------- Cards / grid ---------- */
+  .grid{display:grid;gap:16px}
+  .g-2{grid-template-columns:repeat(2,1fr)}
+  .g-3{grid-template-columns:repeat(3,1fr)}
+  .g-4{grid-template-columns:repeat(4,1fr)}
+  .span-2{grid-column:span 2}
+  .card{
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:18px;min-width:0;
+  }
+  .card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+  .card-title{font-size:13px;font-weight:600;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+  .card-title .ic{width:15px;height:15px;color:var(--text-dim)}
+  .link-btn{font-size:12px;color:var(--brand);font-weight:500}
+
+  .stat{font-family:var(--mono);font-size:26px;font-weight:600;letter-spacing:-.5px}
+  .stat-sub{font-size:12px;margin-top:4px}
+  .pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px}
+  .pill.up{background:var(--up-soft);color:var(--up)}
+  .pill.down{background:var(--down-soft);color:var(--down)}
+  .pill.neutral{background:var(--surface-2);color:var(--text-dim)}
+  .pill.warn{background:var(--warn-soft);color:var(--warn)}
+  .pill.brand{background:var(--brand-soft);color:var(--brand)}
+
+  .badge-mock{
+    background:var(--warn-soft);color:var(--warn);border:1px solid rgba(240,185,11,.3);
+    font-size:10px;font-weight:700;letter-spacing:.6px;padding:3px 8px;border-radius:6px;
+    font-family:var(--mono);
+  }
+
+  /* ---------- Tables / rows ---------- */
+  .row{
+    display:flex;align-items:center;gap:12px;padding:11px 4px;
+    border-bottom:1px solid var(--border);
+  }
+  .row:last-child{border-bottom:none}
+  .row-main{min-width:0;flex:1}
+  .row-sym{font-weight:600;font-size:13.5px}
+  .row-name{font-size:11.5px;color:var(--text-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row-px{font-family:var(--mono);text-align:right;font-size:13.5px}
+  .row-chg{font-family:var(--mono);text-align:right;font-size:12px;min-width:74px}
+
+  /* ---------- Buttons ---------- */
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;
+    padding:9px 15px;border-radius:var(--radius-sm);font-weight:600;font-size:13px;
+    background:var(--surface-2);border:1px solid var(--border-strong);color:var(--text);
+    transition:background .12s,border-color .12s;
+  }
+  .btn:hover{background:#222B38;border-color:#3a4658}
+  .btn-primary{background:var(--brand);border-color:var(--brand);color:var(--brand-dim)}
+  .btn-primary:hover{filter:brightness(1.08);box-shadow:0 8px 24px -12px rgba(61,220,151,.6)}
+  .btn-sm{padding:6px 11px;font-size:12px}
+  .btn-ghost{background:transparent;border-color:transparent}
+  .btn-ghost:hover{background:var(--surface-2)}
+  .btn-danger:hover{background:var(--down-soft);border-color:var(--down);color:var(--down)}
+
+  .input{
+    width:100%;padding:10px 13px;background:var(--bg);border:1px solid var(--border-strong);
+    border-radius:var(--radius-sm);font-size:13.5px;
+  }
+  .input:focus{outline:none;border-color:var(--brand)}
+  .input.mono{font-family:var(--mono)}
+  .field{margin-bottom:14px}
+  .field label{display:block;font-size:12px;color:var(--text-dim);margin-bottom:6px;font-weight:500}
+
+  .seg{display:inline-flex;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:3px}
+  .seg button{padding:5px 12px;border-radius:6px;font-size:12px;font-weight:500;color:var(--text-dim)}
+  .seg button.active{background:var(--surface-2);color:var(--text)}
+
+  /* ---------- States ---------- */
+  .state{padding:34px 18px;text-align:center;color:var(--text-dim)}
+  .state .ic{width:30px;height:30px;margin:0 auto 12px;color:var(--text-mute)}
+  .state-title{font-weight:600;color:var(--text);margin-bottom:4px;font-size:14px}
+  .state-msg{font-size:12.5px;max-width:300px;margin:0 auto 14px}
+  .spinner{
+    width:24px;height:24px;border:2.5px solid var(--border-strong);border-top-color:var(--brand);
+    border-radius:50%;margin:0 auto 12px;animation:spin .7s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .skel{background:linear-gradient(90deg,var(--surface-2) 25%,#202938 50%,var(--surface-2) 75%);background-size:200% 100%;animation:shimmer 1.3s linear infinite;border-radius:6px}
+  @keyframes shimmer{to{background-position:-200% 0}}
+  .skel-row{height:42px;margin-bottom:8px}
+
+  /* ---------- Signal card ---------- */
+  .sig-score{display:flex;align-items:baseline;gap:10px}
+  .sig-num{font-family:var(--mono);font-size:40px;font-weight:600;letter-spacing:-1px}
+  .gauge{height:7px;background:var(--bg);border-radius:6px;overflow:hidden;margin:12px 0 4px}
+  .gauge-fill{height:100%;border-radius:6px;transition:width .5s}
+  .comp{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+  .comp:last-child{border-bottom:none}
+  .comp-name{font-weight:500;font-size:13px}
+  .comp-interp{font-size:11.5px;color:var(--text-mute);grid-column:1/-1;margin-top:-2px}
+  .comp-val{font-family:var(--mono);font-size:13px}
+  .comp-bar{grid-column:1/-1;height:4px;background:var(--bg);border-radius:4px;overflow:hidden}
+  .comp-bar > div{height:100%;background:var(--brand);opacity:.55}
+
+  /* ---------- Citations ---------- */
+  .cites{margin-top:14px;padding-top:13px;border-top:1px dashed var(--border-strong)}
+  .cites-head{font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--text-mute);margin-bottom:8px;display:flex;align-items:center;gap:6px}
+  .cite{display:flex;gap:9px;padding:6px 0;font-size:12px;align-items:baseline}
+  .cite-dot{width:5px;height:5px;border-radius:50%;background:var(--brand);flex:0 0 auto;margin-top:6px}
+  .cite-label{color:var(--text-dim)}
+  .cite-val{font-family:var(--mono);color:var(--text)}
+  .cite-src{margin-left:auto;font-size:11px;color:var(--text-mute);white-space:nowrap}
+
+  /* ---------- Disclaimer ---------- */
+  .disclaimer{
+    display:flex;gap:9px;font-size:11.5px;color:var(--text-mute);line-height:1.45;
+    background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;
+  }
+  .disclaimer .ic{width:15px;height:15px;flex:0 0 auto;margin-top:1px;color:var(--text-dim)}
+  .disclaimer-bar{
+    border-top:1px solid var(--border);background:var(--bg-elev);
+    padding:9px 20px;font-size:11px;color:var(--text-mute);text-align:center;flex:0 0 auto;
+  }
+
+  /* ---------- News ---------- */
+  .news-item{display:block;padding:12px 4px;border-bottom:1px solid var(--border)}
+  .news-item:last-child{border-bottom:none}
+  .news-item:hover{text-decoration:none}
+  .news-title{color:var(--text);font-weight:500;font-size:13.5px;line-height:1.4}
+  .news-item:hover .news-title{color:var(--brand)}
+  .news-meta{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:11.5px;color:var(--text-mute)}
+
+  /* ---------- Calendar ---------- */
+  .cal-row{display:grid;grid-template-columns:64px 1fr auto;gap:12px;padding:11px 4px;border-bottom:1px solid var(--border);align-items:center}
+  .cal-row:last-child{border-bottom:none}
+  .cal-time{font-family:var(--mono);font-size:12px;color:var(--text-dim)}
+  .cal-imp{display:inline-flex;gap:2px}
+  .cal-imp i{width:5px;height:11px;border-radius:2px;background:var(--border-strong);display:inline-block}
+  .cal-imp i.on{background:var(--warn)}
+  .cal-vals{display:flex;gap:14px;font-family:var(--mono);font-size:12px}
+  .cal-vals span{color:var(--text-mute)}
+  .cal-vals b{color:var(--text);font-weight:500}
+
+  /* ---------- Chart ---------- */
+  .chart-box{width:100%;height:300px;position:relative}
+  .chart-box svg{width:100%;height:100%;display:block}
+  .grid-line{stroke:var(--border);stroke-width:1}
+  .axis-label{fill:var(--text-mute);font-size:10px;font-family:var(--mono)}
+
+  /* ---------- Modal ---------- */
+  .modal-bg{position:fixed;inset:0;background:rgba(7,10,16,.72);backdrop-filter:blur(4px);display:grid;place-items:center;z-index:250;padding:20px}
+  .modal{background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;width:100%;max-width:420px;box-shadow:var(--shadow);max-height:90vh;overflow-y:auto}
+  .modal-pad{padding:26px}
+  .modal-title{font-family:var(--serif);font-size:21px;font-weight:600;letter-spacing:-.3px;margin-bottom:4px}
+  .modal-sub{color:var(--text-dim);font-size:13px;margin-bottom:20px}
+  .modal-close{position:absolute;top:16px;right:16px}
+
+  /* ---------- Auth gate ---------- */
+  .gate{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at top,#141A2A,var(--bg));padding:20px;z-index:200}
+  .gate-card{width:100%;max-width:400px}
+  .gate-overlay{
+    background:rgba(7,10,16,.72);
+    backdrop-filter:blur(8px);
+    -webkit-backdrop-filter:blur(8px);
+  }
+  .gate-overlay .gate-card{animation:gatePop .25s ease}
+  @keyframes gatePop{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+  .gate-brand{display:flex;align-items:center;gap:11px;justify-content:center;margin-bottom:8px}
+  .tabs{display:flex;gap:4px;background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:4px;margin-bottom:20px}
+  .tabs button{flex:1;padding:8px;border-radius:6px;font-weight:600;font-size:13px;color:var(--text-dim)}
+  .tabs button.active{background:var(--surface-2);color:var(--text)}
+  .err-msg{background:var(--down-soft);border:1px solid rgba(246,70,93,.3);color:#FF8898;font-size:12.5px;padding:9px 12px;border-radius:7px;margin-bottom:14px}
+
+  /* ---------- Notifications panel ---------- */
+  .notif-panel{position:absolute;top:50px;right:14px;width:360px;max-width:calc(100vw - 28px);background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow);z-index:90;max-height:74vh;overflow:hidden;display:flex;flex-direction:column}
+  .notif-head{padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between}
+  .notif-list{overflow-y:auto}
+  .notif-item{padding:13px 16px;border-bottom:1px solid var(--border);display:flex;gap:11px}
+  .notif-item.unread{background:var(--brand-soft)}
+  .notif-ico{width:32px;height:32px;border-radius:8px;flex:0 0 auto;display:grid;place-items:center;background:var(--surface-2)}
+  .notif-title{font-weight:600;font-size:13px}
+  .notif-body{font-size:12px;color:var(--text-dim);margin-top:2px;line-height:1.45}
+  .notif-time{font-size:10.5px;color:var(--text-mute);margin-top:5px}
+
+  .empty-hint{font-size:12.5px;color:var(--text-mute)}
+  .divider{height:1px;background:var(--border);margin:16px 0}
+  .kv{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px}
+  .kv:last-child{border-bottom:none}
+  .kv .v{font-family:var(--mono)}
+  .switch{position:relative;width:40px;height:23px;background:var(--border-strong);border-radius:99px;transition:background .15s;flex:0 0 auto}
+  .switch.on{background:var(--brand)}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:19px;height:19px;border-radius:50%;background:#fff;transition:left .15s}
+  .switch.on::after{left:19px}
+  .lock-overlay{text-align:center;padding:30px 18px}
+  .lock-ic{width:34px;height:34px;margin:0 auto 12px;color:var(--brand)}
+
+  @media (max-width:880px){
+    .app{grid-template-columns:1fr}
+    .sidebar{position:fixed;left:0;top:0;bottom:0;width:var(--side-w);z-index:150;transform:translateX(-100%);transition:transform .2s}
+    .sidebar.open{transform:none;box-shadow:var(--shadow)}
+    .menu-btn{display:grid}
+    .g-2,.g-3,.g-4{grid-template-columns:1fr}
+    .span-2{grid-column:auto}
+    .scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:140}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation-duration:.001ms !important;transition-duration:.001ms !important}
+    .ticker{animation:none;padding-left:0}
+  }
+  .icon{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+
+  /* ---------- Demo banner ---------- */
+  .demo-banner{
+    display:flex;align-items:center;justify-content:center;gap:7px;flex:0 0 auto;flex-wrap:wrap;
+    background:var(--warn-soft);color:var(--warn);
+    border-bottom:1px solid rgba(232,184,75,.25);
+    font-size:12px;font-weight:600;letter-spacing:.2px;padding:7px 16px;text-align:center;
+  }
+  .demo-banner .ic{width:14px;height:14px;flex:0 0 auto}
+  .demo-banner code{font-family:var(--mono);font-size:11px;background:rgba(232,184,75,.18);padding:1px 5px;border-radius:4px}
+
+  /* ---------- Footer ---------- */
+  .footer{border-top:1px solid var(--border);background:var(--bg-elev);padding:10px 20px;flex:0 0 auto;display:flex;flex-direction:column;gap:5px;align-items:center;text-align:center}
+  .footer-line{font-size:11px;color:var(--text-mute);line-height:1.5;max-width:900px}
+  .footer-links{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:11px}
+  .footer-links button{color:var(--text-dim);font-weight:500}
+  .footer-links button:hover{color:var(--brand)}
+
+  /* ---------- Form errors ---------- */
+  .form-err{background:var(--down-soft);border:1px solid rgba(255,138,138,.32);color:var(--down);font-size:12px;padding:8px 11px;border-radius:8px;margin-bottom:12px;display:flex;gap:7px;align-items:flex-start}
+  .form-err .ic{width:14px;height:14px;flex:0 0 auto;margin-top:1px}
+
+  /* ---------- Toast ---------- */
+  .toast-wrap{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:300;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+  .toast{background:var(--surface-2);border:1px solid var(--border-strong);color:var(--text);padding:11px 16px;border-radius:11px;font-size:13px;font-weight:500;box-shadow:var(--shadow);display:flex;align-items:center;gap:9px;animation:toastIn .2s ease}
+  .toast .ic{width:16px;height:16px;flex:0 0 auto;color:var(--brand)}
+  @keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+  /* ---------- Backend offline screen ---------- */
+  .offline{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;
+    background:radial-gradient(ellipse at top,#10182A,var(--bg))}
+  .offline-card{max-width:460px;text-align:center}
+  .updated-tag{font-size:11px;color:var(--text-mute);font-family:var(--mono)}
+
+  /* ---------- Legal modal ---------- */
+  .legal-body{font-size:13px;color:var(--text-dim);line-height:1.6}
+  .legal-body h4{color:var(--text);font-size:13px;margin:14px 0 4px;font-family:var(--sans);font-weight:600}
+  .legal-body h4:first-child{margin-top:0}
+  .legal-body p{margin-bottom:8px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<noscript><div style="padding:40px;text-align:center;font-family:sans-serif;color:#fff">Quantli requires JavaScript.</div></noscript>
+
+<script>
+'use strict';
+
+/* ===========================================================================
+   CONFIG
+   =========================================================================== */
+const USE_MOCK = false;                // production: requires the live backend. Flip to true for a local demo.
+const API_BASE = '';                   // same-origin in prod (e.g. '' or 'https://api.quantli.app')
+const SUBSCRIPTION_PRICE = 15;         // USD / month
+const TRIAL_DAYS = 7;
+const COMPANY_LINE = "Quantli is a research and education tool. It is not a broker-dealer or investment adviser, "
+  + "does not place trades, does not hold or manage money, and does not provide personalized financial advice.";
+
+// Safe UI-preference store. Production user data lives in the database (see /functions).
+// localStorage is used ONLY for non-sensitive UI preferences and is wrapped so it can
+// never throw (e.g. in a sandboxed preview frame). It never holds account data.
+const uiPrefs = {
+  get(k, fb){ try{ const v=localStorage.getItem('quantli:'+k); return v==null?fb:JSON.parse(v); }catch{ return fb; } },
+  set(k, v){ try{ localStorage.setItem('quantli:'+k, JSON.stringify(v)); }catch{} }
+};
+
+// Subscription state -> display + access. "Pro access" includes an active trial.
+function hasPro(user){ return !!user && (user.subscriptionStatus==='active' || user.subscriptionStatus==='trialing'); }
+function isAuthed(){ return !!(AUTH.user || DB.user); }
+function currentUser(){ return AUTH.user || DB.user || null; }
+function planMeta(user){
+  switch(user?.subscriptionStatus){
+    case 'active':   return { label:'Pro',        tone:'up',      sub:'Active subscription',     cta:'manage' };
+    case 'trialing': return { label:'Free trial', tone:'brand',   sub:'Trial in progress',       cta:'manage' };
+    case 'past_due': return { label:'Past due',   tone:'warn',    sub:'Payment needs attention', cta:'manage' };
+    case 'canceled': return { label:'Canceled',   tone:'down',    sub:'Subscription ended',      cta:'upgrade' };
+    default:         return { label:'Free',       tone:'neutral', sub:'Limited features',        cta:'upgrade' };
+  }
+}
+
+const DISCLAIMER = "Quantli provides educational market context and data — not financial advice. "
+  + "Nothing here is a recommendation to buy, sell, or hold any security. Markets carry risk; do your own research.";
+
+/* ===========================================================================
+   SAFE DOM HELPERS  (no user string ever touches innerHTML)
+   =========================================================================== */
+function el(tag, props, ...children){
+  const node = document.createElement(tag);
+  if (props){
+    for (const k in props){
+      const v = props[k];
+      if (v == null || v === false) continue;
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = v;           // safe text
+      else if (k === 'html') { /* intentionally unsupported */ }
+      else if (k === 'dataset') Object.assign(node.dataset, v);
+      else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+      else node.setAttribute(k, v);
+    }
+  }
+  for (const c of children.flat()){
+    if (c == null || c === false) continue;
+    node.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+  }
+  return node;
+}
+function clear(n){ while (n.firstChild) n.removeChild(n.firstChild); }
+function svgIcon(path, cls){
+  const ns='http://www.w3.org/2000/svg';
+  const s=document.createElementNS(ns,'svg');
+  s.setAttribute('viewBox','0 0 24 24'); s.setAttribute('class',cls||'icon');
+  for (const d of (Array.isArray(path)?path:[path])){
+    const p=document.createElementNS(ns,'path'); p.setAttribute('d',d); s.appendChild(p);
+  }
+  return s;
+}
+const ICON = {
+  dash:'M3 13h8V3H3zM13 21h8V11h-8zM13 3v6h8V3zM3 21h8v-6H3z',
+  markets:'M3 3v18h18 M7 14l4-4 3 3 5-6',
+  chart:'M3 3v18h18 M7 13l3-3 3 3 4-5',
+  signal:['M12 2v4 M12 18v4 M2 12h4 M18 12h4','M12 8a4 4 0 100 8 4 4 0 000-8z'],
+  news:'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h5',
+  cal:'M3 5h18v16H3z M3 9h18 M8 3v4 M16 3v4',
+  portfolio:'M21 12V7H5a2 2 0 010-4h14v4 M3 5v14a2 2 0 002 2h16v-5 M18 12a2 2 0 000 4h4v-4z',
+  alert:'M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 01-3.4 0',
+  idea:'M9 18h6 M10 22h4 M12 2a7 7 0 00-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0012 2z',
+  settings:['M12 15a3 3 0 100-6 3 3 0 000 6z','M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-2.7 1.1V23a2 2 0 11-4 0v-.1A1.6 1.6 0 005 21.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00-1.1-2.7H1a2 2 0 110-4h.1A1.6 1.6 0 002.7 5l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V1a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H23a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z'],
+  bell:'M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 01-3.4 0',
+  menu:'M3 6h18 M3 12h18 M3 18h18',
+  close:'M18 6L6 18 M6 6l12 12',
+  search:['M11 19a8 8 0 100-16 8 8 0 000 16z','M21 21l-4.3-4.3'],
+  plus:'M12 5v14 M5 12h14',
+  trash:'M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6',
+  info:['M12 22a10 10 0 100-20 10 10 0 000 20z','M12 16v-4 M12 8h.01'],
+  link:'M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1 M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1',
+  lock:['M5 11h14v10H5z','M8 11V7a4 4 0 018 0v4'],
+  check:'M20 6L9 17l-5-5',
+  trend:'M3 17l6-6 4 4 8-8 M17 7h4v4',
+  logout:'M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4 M16 17l5-5-5-5 M21 12H9',
+  empty:'M3 7l9-4 9 4-9 4-9-4z M3 7v10l9 4 9-4V7 M12 11v10'
+};
+
+function quantliLogo(){
+  const ns='http://www.w3.org/2000/svg';
+  const s=document.createElementNS(ns,'svg');
+  s.setAttribute('viewBox','0 0 30 30');
+  s.setAttribute('aria-hidden','true');
+  const rect=document.createElementNS(ns,'rect');
+  rect.setAttribute('x','3'); rect.setAttribute('y','3'); rect.setAttribute('width','24'); rect.setAttribute('height','24');
+  rect.setAttribute('rx','7.5'); rect.setAttribute('fill','none'); rect.setAttribute('stroke','#5B9DFF'); rect.setAttribute('stroke-width','2.2');
+  const circle=document.createElementNS(ns,'circle');
+  circle.setAttribute('cx','14.5'); circle.setAttribute('cy','14'); circle.setAttribute('r','6.4');
+  circle.setAttribute('fill','none'); circle.setAttribute('stroke','#3DDC97'); circle.setAttribute('stroke-width','2.4');
+  const line=document.createElementNS(ns,'line');
+  line.setAttribute('x1','18'); line.setAttribute('y1','17.5'); line.setAttribute('x2','22'); line.setAttribute('y2','22');
+  line.setAttribute('stroke','#3DDC97'); line.setAttribute('stroke-width','2.4'); line.setAttribute('stroke-linecap','round');
+  s.append(rect,circle,line);
+  return s;
+}
+function brandMark(){ return el('div',{class:'brand-mark'}, quantliLogo()); }
+
+ /* ===========================================================================
+   API CLIENT
+   In production (USE_MOCK=false) each method calls your backend.
+   The endpoints below are exactly those documented in the architecture plan.
+   =========================================================================== */
+let AUTH = { token:null, user:null };  // prod: session cookie (httpOnly). Kept in memory here.
+
+async function apiFetch(path, { method='GET', body, auth=true } = {}){
+  if (USE_MOCK) return mockBackend(path, method, body);
+  const headers = { 'Content-Type':'application/json' };
+  if (auth && AUTH.token) headers['Authorization'] = 'Bearer ' + AUTH.token;
+  let res;
+  try {
+    res = await fetch(API_BASE + path, {
+      method, headers, credentials:'include',
+      body: body ? JSON.stringify(body) : undefined
+    });
+  } catch {
+    // Network error / DNS / connection refused — the API isn't reachable.
+    throw new ApiError('BACKEND_OFFLINE', 'Backend not connected yet.');
+  }
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    // A static host (e.g. Cloudflare Pages with no Functions deployed) answers
+    // unknown routes with HTML. Treat that as "no backend wired up yet".
+    if (res.status >= 500) throw new ApiError('SERVER_ERROR', 'The server ran into a problem. Please try again shortly.');
+    throw new ApiError('BACKEND_OFFLINE', 'Backend not connected yet.');
+  }
+  const data = await res.json().catch(()=>({}));
+  if (!res.ok) throw new ApiError(data?.error?.code || 'ERROR', data?.error?.message || ('Request failed ('+res.status+')'), data?.error);
+  return data;
+}
+class ApiError extends Error{ constructor(code,message,extra){ super(message); this.code=code; this.extra=extra||{}; } }
+
+const api = {
+  // --- market data (GET /api/...) ---
+  quotes:  (symbols)        => apiFetch('/api/quote?symbols=' + encodeURIComponent(symbols.join(','))),
+  chart:   (symbol, range)  => apiFetch('/api/chart?symbol=' + encodeURIComponent(symbol) + '&range=' + range),
+  news:    (symbols, limit) => apiFetch('/api/news?limit=' + (limit||20) + (symbols?.length?'&symbols='+encodeURIComponent(symbols.join(',')):'')),
+  econCal: ()               => apiFetch('/api/calendar/economic'),
+  earnCal: ()               => apiFetch('/api/calendar/earnings'),
+  signal:  (symbol)         => apiFetch('/api/signals?symbol=' + encodeURIComponent(symbol)),
+  scan:    ()               => apiFetch('/api/signals/scan?watchlist=true'),
+  // --- auth ---
+  register:(email,password) => apiFetch('/api/auth/register',{method:'POST',body:{email,password},auth:false}),
+  login:   (email,password) => apiFetch('/api/auth/login',{method:'POST',body:{email,password},auth:false}),
+  me:      ()               => apiFetch('/api/auth/me'),
+  logout:  ()               => apiFetch('/api/auth/logout',{method:'POST'}),
+  // --- user data ---
+  getWatchlist:()           => apiFetch('/api/watchlist'),
+  addWatch:(symbol)         => apiFetch('/api/watchlist',{method:'POST',body:{symbol}}),
+  delWatch:(symbol)         => apiFetch('/api/watchlist/'+encodeURIComponent(symbol),{method:'DELETE'}),
+  getAlerts:()              => apiFetch('/api/alerts'),
+  addAlert:(a)              => apiFetch('/api/alerts',{method:'POST',body:a}),
+  delAlert:(id)             => apiFetch('/api/alerts/'+id,{method:'DELETE'}),
+  getIdeas:()               => apiFetch('/api/ideas'),
+  addIdea:(i)               => apiFetch('/api/ideas',{method:'POST',body:i}),
+  delIdea:(id)              => apiFetch('/api/ideas/'+id,{method:'DELETE'}),
+  getSettings:()            => apiFetch('/api/settings'),
+  putSettings:(s)           => apiFetch('/api/settings',{method:'PUT',body:s}),
+  getPortfolio:()           => apiFetch('/api/portfolio'),
+  addPosition:(p)           => apiFetch('/api/portfolio',{method:'POST',body:p}),
+  delPosition:(id)          => apiFetch('/api/portfolio/'+id,{method:'DELETE'}),
+  getNotifications:()       => apiFetch('/api/notifications'),
+  readNotification:(id)     => apiFetch('/api/notifications/'+id+'/read',{method:'POST'}),
+  // --- billing (Stripe) ---
+  checkout:(opts)           => apiFetch('/api/billing/checkout',{method:'POST',body:opts||{}}),
+  portal:()                 => apiFetch('/api/billing/portal',{method:'POST'}),
+};
+
+/* ===========================================================================
+   INDICATOR MATH  (real — used by the mock signal engine and reusable in prod)
+   In production the SERVER runs equivalent math; the client just renders it.
+   =========================================================================== */
+function sma(values, p){ if(values.length<p) return null; let s=0; for(let i=values.length-p;i<values.length;i++) s+=values[i]; return s/p; }
+function rsi(closes, p=14){
+  if (closes.length<p+1) return null;
+  let g=0,l=0;
+  for (let i=closes.length-p;i<closes.length;i++){ const d=closes[i]-closes[i-1]; if(d>=0) g+=d; else l-=d; }
+  const ag=g/p, al=l/p; if(al===0) return 100; const rs=ag/al; return 100-100/(1+rs);
+}
+function stdev(arr){ if(arr.length<2) return 0; const m=arr.reduce((a,b)=>a+b,0)/arr.length; return Math.sqrt(arr.reduce((a,b)=>a+(b-m)**2,0)/(arr.length-1)); }
+function pct(a,b){ return b? (a-b)/b*100 : 0; }
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+
+// Composite "technical context" score from real OHLCV. 0-100, neutral framing.
+function computeSignal(symbol, candles, asOf){
+  const closes = candles.map(c=>c.c);
+  const vols   = candles.map(c=>c.v);
+  const last   = closes[closes.length-1];
+  const sma50  = sma(closes,50), sma200 = sma(closes,200);
+  const r      = rsi(closes,14);
+  const rets   = []; for(let i=1;i<closes.length;i++) rets.push((closes[i]-closes[i-1])/closes[i-1]);
+  const vol20  = stdev(rets.slice(-20))*Math.sqrt(252)*100;     // annualized %, 20d realized
+  const mom    = pct(last, closes[closes.length-21] ?? closes[0]); // 1-month momentum %
+  const avgVol = sma(vols,20) || vols[vols.length-1];
+  const volRel = vols[vols.length-1]/avgVol;
+
+  const comps = [];
+  // Trend (price vs moving averages) — higher = more extended above trend
+  let trendScore = 50;
+  if (sma50 && sma200){
+    trendScore = 50 + clamp(pct(last,sma50),-10,10)*2.5 + (sma50>sma200?8:-8);
+  }
+  comps.push({ name:'Trend vs moving avgs', raw: sma50?('+'+pct(last,sma50).toFixed(1)+'% vs 50-DMA'):'n/a',
+    score:clamp(trendScore,0,100),
+    interp: sma50&&sma200 ? (sma50>sma200?'Price above a rising mid-term average':'Price below mid-term average') : 'Insufficient history' });
+  // Momentum (RSI) — higher RSI = more overbought-leaning
+  comps.push({ name:'Momentum (RSI-14)', raw:r!=null?r.toFixed(0):'n/a', score:clamp(r ?? 50,0,100),
+    interp: r==null?'n/a':(r>70?'Overbought territory':r<30?'Oversold territory':'Neutral momentum') });
+  // 1-month price change
+  comps.push({ name:'1-month change', raw:(mom>=0?'+':'')+mom.toFixed(1)+'%', score:clamp(50+mom*1.5,0,100),
+    interp: mom>8?'Strong recent run-up':mom<-8?'Notable recent drawdown':'Roughly flat over the month' });
+  // Volatility (inverse: high vol = unstable, lowers "firmness")
+  comps.push({ name:'Realized volatility (20d)', raw:vol20.toFixed(0)+'%', score:clamp(100-vol20,0,100),
+    interp: vol20>50?'Elevated volatility':vol20<20?'Calm price action':'Moderate volatility' });
+  // Volume anomaly
+  comps.push({ name:'Volume vs 20d avg', raw:volRel.toFixed(2)+'x', score:clamp(50+(volRel-1)*40,0,100),
+    interp: volRel>1.5?'Unusually heavy volume':volRel<0.6?'Light participation':'Typical volume' });
+
+  const weights=[0.28,0.26,0.18,0.16,0.12];
+  const score = Math.round(comps.reduce((a,c,i)=>a+c.score*weights[i],0));
+
+  const citations = [
+    { label:'Last close', value:fmtMoney(last), source: USE_MOCK?'Mock OHLCV':'Market data provider', asOf },
+    sma50?{ label:'50-day SMA', value:fmtMoney(sma50), source:USE_MOCK?'Computed from OHLCV':'Provider OHLCV', asOf }:null,
+    sma200?{ label:'200-day SMA', value:fmtMoney(sma200), source:USE_MOCK?'Computed from OHLCV':'Provider OHLCV', asOf }:null,
+    r!=null?{ label:'RSI(14)', value:r.toFixed(1), source:'Computed from OHLCV', asOf }:null,
+    { label:'Realized vol (20d, ann.)', value:vol20.toFixed(1)+'%', source:'Computed from OHLCV', asOf },
+    { label:'Volume vs 20d avg', value:volRel.toFixed(2)+'x', source:'Computed from OHLCV', asOf },
+  ].filter(Boolean);
+
+  return { symbol, asOf, score, label:scoreLabel(score), components:comps.map((c,i)=>({...c,weight:weights[i]})),
+    citations, disclaimer: DISCLAIMER };
+}
+function scoreLabel(s){
+  if (s>=72) return {text:'Overbought-leaning context', tone:'warn'};
+  if (s>=56) return {text:'Firm technical posture', tone:'up'};
+  if (s>=44) return {text:'Balanced context', tone:'neutral'};
+  if (s>=28) return {text:'Soft technical posture', tone:'down'};
+  return {text:'Oversold-leaning context', tone:'warn'};
+}
+
+/* ===========================================================================
+   MOCK BACKEND  (labeled, swappable — delete when USE_MOCK=false)
+   Generates deterministic mock OHLCV, then computes signals from it with the
+   SAME real math used in production. Data is mock; methodology is honest.
+   =========================================================================== */
+const UNIVERSE = {
+  'AAPL':{name:'Apple Inc.',seed:11,base:212,cls:'equity'},
+  'NVDA':{name:'NVIDIA Corp.',seed:23,base:131,cls:'equity'},
+  'MSFT':{name:'Microsoft Corp.',seed:7,base:441,cls:'equity'},
+  'TSLA':{name:'Tesla Inc.',seed:42,base:248,cls:'equity'},
+  'AMZN':{name:'Amazon.com Inc.',seed:15,base:186,cls:'equity'},
+  'SPY':{name:'S&P 500 ETF',seed:3,base:548,cls:'etf'},
+  'BTC-USD':{name:'Bitcoin',seed:99,base:67400,cls:'crypto'},
+  'ETH-USD':{name:'Ethereum',seed:88,base:3520,cls:'crypto'},
+};
+function mulberry32(a){ return function(){ a|=0;a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+function genCandles(sym, n=260){
+  const u=UNIVERSE[sym]; const rnd=mulberry32(u.seed*7919);
+  const out=[]; let px=u.base*(0.82+rnd()*0.05); const vol=u.cls==='crypto'?0.038:0.016;
+  const now=Date.now(); const day=86400000;
+  for(let i=n;i>0;i--){
+    const drift=(u.base-px)*0.004;
+    const ch=(rnd()-0.5)*2*vol*px + drift;
+    const o=px; const c=Math.max(0.01,px+ch);
+    const hi=Math.max(o,c)*(1+rnd()*vol*0.6); const lo=Math.min(o,c)*(1-rnd()*vol*0.6);
+    const v=Math.round((u.cls==='crypto'?2e4:3e7)*(0.6+rnd()*0.9));
+    out.push({t:now-i*day,o:+o.toFixed(2),h:+hi.toFixed(2),l:+lo.toFixed(2),c:+c.toFixed(2),v});
+    px=c;
+  }
+  return out;
+}
+const _candleCache={}; function candlesFor(sym){ return _candleCache[sym] || (_candleCache[sym]=genCandles(sym)); }
+function quoteFor(sym){
+  const cs=candlesFor(sym); const c=cs[cs.length-1], p=cs[cs.length-2];
+  const u=UNIVERSE[sym];
+  return { symbol:sym, name:u.name, cls:u.cls, price:c.c, prevClose:p.c,
+    change:+(c.c-p.c).toFixed(2), changePct:+pct(c.c,p.c).toFixed(2),
+    currency:'USD', marketState: u.cls==='crypto'?'OPEN':'CLOSED',
+    asOf:new Date(c.t).toISOString(), source:'MOCK' };
+}
+
+// in-memory mock DB (resets on reload — prod uses Postgres)
+const DB = {
+  user:null,
+  watchlist:['AAPL','NVDA','BTC-USD','SPY'],
+  alerts:[
+    {id:'a1',symbol:'BTC-USD',type:'price',operator:'>',threshold:70000,active:true,createdAt:Date.now()-2*864e5},
+    {id:'a2',symbol:'AAPL',type:'price',operator:'<',threshold:205,active:true,createdAt:Date.now()-5*864e5},
+  ],
+  ideas:[
+    {id:'i1',symbol:'NVDA',note:'Watch reaction around the 50-DMA after earnings.',createdAt:Date.now()-3*864e5},
+  ],
+  settings:{ notifyAlerts:true, notifySignals:true, theme:'dark' },
+  portfolio:[
+    {id:'p1',symbol:'AAPL',quantity:25,costBasis:188.40,openedAt:Date.now()-120*864e5},
+    {id:'p2',symbol:'BTC-USD',quantity:0.35,costBasis:61200,openedAt:Date.now()-60*864e5},
+  ],
+  notifications:[
+    {id:'n1',type:'alert',title:'AAPL crossed below $205',
+     body:'AAPL traded at $204.10, below your alert threshold of $205.00.',
+     citations:[{label:'Trade price',value:'$204.10',source:'MOCK quote feed',asOf:new Date().toISOString()}],
+     read:false,createdAt:Date.now()-3600e3},
+    {id:'n2',type:'signal',title:'NVDA momentum reading shifted',
+     body:'NVDA RSI(14) moved into overbought territory (72). Educational context only.',
+     citations:[{label:'RSI(14)',value:'72',source:'Computed from OHLCV',asOf:new Date().toISOString()}],
+     read:true,createdAt:Date.now()-9*3600e3},
+  ],
+};
+let _id=100; const nid=()=>'x'+(++_id);
+const ECON = [
+  {id:'e1',title:'CPI (YoY)',country:'US',importance:3,time:'08:30',forecast:'3.1%',previous:'3.3%',actual:null},
+  {id:'e2',title:'Initial Jobless Claims',country:'US',importance:2,time:'08:30',forecast:'221K',previous:'219K',actual:null},
+  {id:'e3',title:'FOMC Rate Decision',country:'US',importance:3,time:'14:00',forecast:'5.50%',previous:'5.50%',actual:null},
+  {id:'e4',title:'Retail Sales (MoM)',country:'US',importance:2,time:'08:30',forecast:'0.3%',previous:'0.1%',actual:null},
+  {id:'e5',title:'ECB Press Conference',country:'EU',importance:2,time:'08:45',forecast:'—',previous:'—',actual:null},
+];
+const EARN = [
+  {id:'r1',symbol:'NVDA',company:'NVIDIA Corp.',date:'After close',epsEstimate:'0.74',revenueEstimate:'$28.7B'},
+  {id:'r2',symbol:'AAPL',company:'Apple Inc.',date:'After close',epsEstimate:'1.35',revenueEstimate:'$94.2B'},
+  {id:'r3',symbol:'MSFT',company:'Microsoft Corp.',date:'After close',epsEstimate:'2.93',revenueEstimate:'$64.5B'},
+];
+const NEWS = [
+  {id:'w1',title:'Fed officials signal patience as inflation data cools',source:'MarketWire',symbols:['SPY'],sentiment:'neutral',mins:24},
+  {id:'w2',title:'Chipmakers rally on resilient data-center demand outlook',source:'TechExchange',symbols:['NVDA'],sentiment:'positive',mins:58},
+  {id:'w3',title:'Apple suppliers report steady orders ahead of product cycle',source:'SupplyDesk',symbols:['AAPL'],sentiment:'positive',mins:96},
+  {id:'w4',title:'Bitcoin holds range as ETF flows stabilize',source:'ChainBrief',symbols:['BTC-USD'],sentiment:'neutral',mins:140},
+  {id:'w5',title:'Treasury yields ease after auction sees firm demand',source:'RatesRoom',symbols:['SPY'],sentiment:'neutral',mins:210},
+];
+
+function mockBackend(path, method, body){
+  return new Promise((resolve,reject)=>{
+    setTimeout(()=>{
+      try { resolve(routeMock(path, method, body)); }
+      catch(e){ reject(e instanceof ApiError ? e : new ApiError('MOCK_ERROR', e.message)); }
+    }, 220 + Math.random()*360); // simulate latency so loading states are visible
+  });
+}
+function routeMock(path, method, body){
+  const [p,qs]=path.split('?'); const q=new URLSearchParams(qs||'');
+  // auth
+  if (p==='/api/auth/register'||p==='/api/auth/login'){
+    if (!body?.email || !/.+@.+\..+/.test(body.email)) throw new ApiError('INVALID_EMAIL','Enter a valid email address.');
+    if (!body?.password || body.password.length<6) throw new ApiError('WEAK_PASSWORD','Password must be at least 6 characters.');
+    DB.user={ id:'u1', email:body.email, plan:'free', subscriptionStatus:'inactive', createdAt:Date.now() };
+    AUTH.token='mock-token';
+    return { user:DB.user, token:AUTH.token };
+  }
+  if (p==='/api/auth/me'){ if(!DB.user) throw new ApiError('UNAUTHENTICATED','Not signed in.'); return {user:DB.user}; }
+  if (p==='/api/auth/logout'){ DB.user=null; AUTH.token=null; return {ok:true}; }
+  // market data
+  if (p==='/api/quote'){ const syms=(q.get('symbols')||'').split(',').filter(Boolean); return syms.map(quoteFor); }
+  if (p==='/api/chart'){ const sym=q.get('symbol'); const range=q.get('range')||'3M'; const n={'1M':22,'3M':66,'6M':130,'1Y':260}[range]||66;
+    const cs=candlesFor(sym).slice(-n); return { symbol:sym, range, candles:cs, source:'MOCK', asOf:new Date().toISOString() }; }
+  if (p==='/api/news'){ const limit=+(q.get('limit')||20); const syms=(q.get('symbols')||'').split(',').filter(Boolean);
+    let items=NEWS; if(syms.length) items=NEWS.filter(n=>n.symbols.some(s=>syms.includes(s)));
+    return { items:items.slice(0,limit).map(n=>({...n, url:'#', publishedAt:new Date(Date.now()-n.mins*60000).toISOString()})), asOf:new Date().toISOString() }; }
+  if (p==='/api/calendar/economic') return { events:ECON, asOf:new Date().toISOString() };
+  if (p==='/api/calendar/earnings') return { events:EARN, asOf:new Date().toISOString() };
+  if (p==='/api/signals'){ const sym=q.get('symbol'); return computeSignal(sym, candlesFor(sym), new Date().toISOString()); }
+  if (p==='/api/signals/scan'){ return DB.watchlist.map(s=>{ const sig=computeSignal(s,candlesFor(s),new Date().toISOString());
+    return { symbol:s, name:UNIVERSE[s].name, score:sig.score, label:sig.label, topReason:sig.components[1].name+' '+sig.components[1].raw, asOf:sig.asOf }; }); }
+  // user data
+  if (p==='/api/watchlist' && method==='GET') return { symbols:DB.watchlist.map(quoteFor) };
+  if (p==='/api/watchlist' && method==='POST'){ const s=(body.symbol||'').toUpperCase(); if(!UNIVERSE[s]) throw new ApiError('UNKNOWN_SYMBOL','That symbol isn\u2019t available in this demo universe.'); if(!DB.watchlist.includes(s)) DB.watchlist.push(s); return {symbols:DB.watchlist}; }
+  if (p.startsWith('/api/watchlist/') && method==='DELETE'){ const s=decodeURIComponent(p.split('/')[3]); DB.watchlist=DB.watchlist.filter(x=>x!==s); return {symbols:DB.watchlist}; }
+  if (p==='/api/alerts' && method==='GET') return { alerts:DB.alerts };
+  if (p==='/api/alerts' && method==='POST'){ const a={id:nid(),active:true,createdAt:Date.now(),...body}; DB.alerts.unshift(a); return {alert:a}; }
+  if (p.startsWith('/api/alerts/') && method==='DELETE'){ const id=p.split('/')[3]; DB.alerts=DB.alerts.filter(a=>a.id!==id); return {ok:true}; }
+  if (p==='/api/ideas' && method==='GET') return { ideas:DB.ideas };
+  if (p==='/api/ideas' && method==='POST'){ const i={id:nid(),createdAt:Date.now(),...body}; DB.ideas.unshift(i); return {idea:i}; }
+  if (p.startsWith('/api/ideas/') && method==='DELETE'){ const id=p.split('/')[3]; DB.ideas=DB.ideas.filter(i=>i.id!==id); return {ok:true}; }
+  if (p==='/api/settings' && method==='GET') return { settings:DB.settings };
+  if (p==='/api/settings' && method==='PUT'){ DB.settings={...DB.settings,...body}; return {settings:DB.settings}; }
+  if (p==='/api/portfolio' && method==='GET'){ const positions=DB.portfolio.map(pos=>{ const qt=quoteFor(pos.symbol);
+      const mv=pos.quantity*qt.price, cost=pos.quantity*pos.costBasis;
+      return {...pos, name:qt.name, price:qt.price, marketValue:mv, costValue:cost, pnl:mv-cost, pnlPct:pct(mv,cost)}; });
+    const total=positions.reduce((a,p)=>a+p.marketValue,0), tcost=positions.reduce((a,p)=>a+p.costValue,0);
+    return { positions, summary:{ total, pnl:total-tcost, pnlPct:pct(total,tcost) } }; }
+  if (p==='/api/portfolio' && method==='POST'){ const s=(body.symbol||'').toUpperCase(); if(!UNIVERSE[s]) throw new ApiError('UNKNOWN_SYMBOL','Symbol not in demo universe.'); const pos={id:nid(),openedAt:Date.now(),...body,symbol:s}; DB.portfolio.push(pos); return {position:pos}; }
+  if (p.startsWith('/api/portfolio/') && method==='DELETE'){ const id=p.split('/')[3]; DB.portfolio=DB.portfolio.filter(x=>x.id!==id); return {ok:true}; }
+  if (p==='/api/notifications' && method==='GET') return { items:DB.notifications };
+  if (p.startsWith('/api/notifications/') && p.endsWith('/read')){ const id=p.split('/')[3]; const n=DB.notifications.find(x=>x.id===id); if(n) n.read=true; return {ok:true}; }
+  // billing
+  if (p==='/api/billing/checkout'){ // prod: returns a Stripe Checkout url. Demo: reflect locally.
+    if(DB.user){ DB.user.plan='pro'; DB.user.subscriptionStatus = body?.trial ? 'trialing' : 'active'; }
+    return { url:null, mockActivated:true }; }
+  if (p==='/api/billing/portal'){ return { url:null, message:'Stripe Customer Portal opens here in production.' }; }
+  throw new ApiError('NOT_FOUND','No mock route for '+method+' '+p);
+}
+
+/* ===========================================================================
+   FORMAT HELPERS
+   =========================================================================== */
+function fmtMoney(n,cur){ if(n==null) return '—'; const d=Math.abs(n)>=1000?2:Math.abs(n)>=1?2:4;
+  return (cur==='USD'||cur==null?'$':'')+n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function fmtNum(n){ return n==null?'—':n.toLocaleString('en-US'); }
+function fmtPct(n){ return (n>=0?'+':'')+n.toFixed(2)+'%'; }
+function timeAgo(iso){ const s=(Date.now()-new Date(iso).getTime())/1000;
+  if(s<60) return 'just now'; if(s<3600) return Math.floor(s/60)+'m ago'; if(s<86400) return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'; }
+
+/* ===========================================================================
+   INPUT VALIDATION / SANITIZATION
+   Output is always built with textContent (see el()), so values can't inject
+   markup. These add semantic validation + CSV-injection defense on top.
+   =========================================================================== */
+function cleanSymbol(s){ return String(s==null?'':s).toUpperCase().replace(/[^A-Z0-9.\-]/g,'').slice(0,12); }
+function cleanText(s, max=280){ return String(s==null?'':s).replace(/[\u0000-\u001F\u007F]/g,' ').trim().slice(0,max); }
+function validEmail(e){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e==null?'':e).trim()); }
+// A spreadsheet cell starting with = + - @ (or tab/CR) can execute on open — reject it.
+function isFormulaInjection(cell){ return /^[=+\-@\t\r]/.test(String(cell==null?'':cell).trim()); }
+
+function formError(msg){ return el('div',{class:'form-err'}, svgIcon(ICON.info,'icon'), el('span',{text:msg})); }
+function showFormError(container, msg){ container.querySelectorAll('.form-err').forEach(e=>e.remove()); container.insertBefore(formError(msg), container.firstChild); }
+
+function toast(msg, kind){
+  let wrap=document.querySelector('.toast-wrap');
+  if(!wrap){ wrap=el('div',{class:'toast-wrap'}); document.body.appendChild(wrap); }
+  const t=el('div',{class:'toast'}, svgIcon(kind==='ok'?ICON.check:ICON.info,'icon'), el('span',{text:msg}));
+  wrap.appendChild(t);
+  setTimeout(()=>{ t.style.transition='opacity .25s'; t.style.opacity='0'; setTimeout(()=>t.remove(),260); }, 3200);
+}
+
+/* ===========================================================================
+   GENERIC PANEL STATE WRAPPER
+   Handles loading / error(+retry) / empty / data for every data panel.
+   =========================================================================== */
+async function withPanel(container, loader, renderer, { empty }={}){
+  clear(container);
+  container.appendChild(el('div',{class:'state'}, el('div',{class:'spinner'}), el('div',{class:'state-msg dim',text:'Loading…'})));
+  try {
+    const data = await loader();
+    const isEmpty = Array.isArray(data) ? data.length===0 : (data && data.__empty);
+    clear(container);
+    if (isEmpty && empty){ container.appendChild(emptyState(empty.title, empty.msg, empty.action)); return; }
+    renderer(data, container);
+  } catch (err){
+    clear(container);
+    container.appendChild(errorState(err, ()=>withPanel(container, loader, renderer, {empty})));
+  }
+}
+function errorState(err, retry){
+  const code = err instanceof ApiError ? err.code : 'ERROR';
+  const map = {
+    BACKEND_OFFLINE: { title:'Backend not connected yet', msg:'Live data appears once the API is connected. You can keep exploring the interface.' },
+    SERVER_ERROR:    { title:'Data service is unavailable', msg:'We couldn\u2019t reach the market data service. Please try again shortly.' },
+    RATE_LIMITED:    { title:'Going a little fast', msg:'Too many requests just now — wait a few seconds and retry.' },
+  };
+  const m = map[code] || { title:'Couldn\u2019t load data', msg:(err.message||'Something went wrong.') };
+  return el('div',{class:'state'},
+    svgIcon(ICON.info,'icon state-ic'),
+    el('div',{class:'state-title',text:m.title}),
+    el('div',{class:'state-msg',text:m.msg}),
+    retry ? el('button',{class:'btn btn-sm',onclick:retry},'Retry') : null
+  );
+}
+function emptyState(title,msg,action){
+  return el('div',{class:'state'},
+    svgIcon(ICON.empty,'icon state-ic'),
+    el('div',{class:'state-title',text:title}),
+    el('div',{class:'state-msg',text:msg}),
+    action ? el('button',{class:'btn btn-sm btn-primary',onclick:action.onClick}, action.label) : null
+  );
+}
+
+/* ===========================================================================
+   REUSABLE RENDER PIECES
+   =========================================================================== */
+function renderCitations(list){
+  const wrap=el('div',{class:'cites'});
+  wrap.appendChild(el('div',{class:'cites-head'}, svgIcon(ICON.link,'icon'), 'Sources'));
+  for (const c of list){
+    wrap.appendChild(el('div',{class:'cite'},
+      el('span',{class:'cite-dot'}),
+      el('span',{class:'cite-label',text:c.label+':'}),
+      el('span',{class:'cite-val',text:c.value}),
+      el('span',{class:'cite-src',text:c.source + (c.asOf?' · '+timeAgo(c.asOf):'')})
+    ));
+  }
+  return wrap;
+}
+function disclaimerBox(text){
+  return el('div',{class:'disclaimer'}, svgIcon(ICON.info,'icon'), el('span',{text:text||DISCLAIMER}));
+}
+function quoteRow(q, onClick){
+  const up=q.changePct>=0;
+  return el('button',{class:'row',style:{width:'100%',textAlign:'left',background:'none',border:'none',borderBottom:'1px solid var(--border)'},onclick:()=>onClick&&onClick(q.symbol)},
+    el('div',{class:'row-main'},
+      el('div',{class:'row-sym',text:q.symbol}),
+      el('div',{class:'row-name',text:q.name||''})
+    ),
+    el('div',{class:'row-px mono',text:fmtMoney(q.price,q.currency)}),
+    el('div',{class:'row-chg '+(up?'pos':'neg'),text:fmtPct(q.changePct)})
+  );
+}
+
+// SVG candlestick chart with a 50-period SMA overlay
+function candleChart(candles){
+  const W=900,H=300,pad={l:8,r:54,t:12,b:22};
+  const ns='http://www.w3.org/2000/svg';
+  const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox',`0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio','none');
+  const lows=candles.map(c=>c.l), highs=candles.map(c=>c.h);
+  let min=Math.min(...lows), max=Math.max(...highs); const rng=(max-min)||1; min-=rng*0.05; max+=rng*0.05;
+  const x=i=> pad.l + (i/(candles.length-1))*(W-pad.l-pad.r);
+  const y=v=> pad.t + (1-(v-min)/(max-min))*(H-pad.t-pad.b);
+  const cw=Math.max(1.5,(W-pad.l-pad.r)/candles.length*0.62);
+  // gridlines
+  for(let g=0;g<=4;g++){ const yy=pad.t+(g/4)*(H-pad.t-pad.b); const v=max-(g/4)*(max-min);
+    const ln=document.createElementNS(ns,'line'); ln.setAttribute('x1',pad.l);ln.setAttribute('x2',W-pad.r);ln.setAttribute('y1',yy);ln.setAttribute('y2',yy);ln.setAttribute('class','grid-line'); svg.appendChild(ln);
+    const tx=document.createElementNS(ns,'text'); tx.setAttribute('x',W-pad.r+5);tx.setAttribute('y',yy+3);tx.setAttribute('class','axis-label'); tx.textContent=fmtMoney(v).replace('$',''); svg.appendChild(tx);
+  }
+  // candles
+  candles.forEach((c,i)=>{ const up=c.c>=c.o; const col=up?'#2EBD85':'#F6465D';
+    const wick=document.createElementNS(ns,'line'); wick.setAttribute('x1',x(i));wick.setAttribute('x2',x(i));wick.setAttribute('y1',y(c.h));wick.setAttribute('y2',y(c.l));wick.setAttribute('stroke',col);wick.setAttribute('stroke-width','1'); svg.appendChild(wick);
+    const r=document.createElementNS(ns,'rect'); const yo=y(c.o),yc=y(c.c); r.setAttribute('x',x(i)-cw/2);r.setAttribute('y',Math.min(yo,yc));r.setAttribute('width',cw);r.setAttribute('height',Math.max(1,Math.abs(yc-yo)));r.setAttribute('fill',col); svg.appendChild(r);
+  });
+  // SMA-50 overlay
+  const closes=candles.map(c=>c.c); let dStr='';
+  for(let i=0;i<candles.length;i++){ if(i<49) continue; const m=sma(closes.slice(0,i+1),50); dStr+=(dStr?'L':'M')+x(i)+' '+y(m)+' '; }
+  if(dStr){ const path=document.createElementNS(ns,'path'); path.setAttribute('d',dStr);path.setAttribute('fill','none');path.setAttribute('stroke','#6E8BFF');path.setAttribute('stroke-width','1.5');path.setAttribute('opacity','.9'); svg.appendChild(path); }
+  return svg;
+}
+
+/* ===========================================================================
+   STATE + ROUTER
+   =========================================================================== */
+const state = { view:'dashboard', symbol:'AAPL', sidebarOpen:false, notifOpen:false, chartRange:'3M', calTab:'economic' };
+const VIEWS = [
+  {id:'dashboard',label:'Dashboard',icon:ICON.dash},
+  {id:'markets',label:'Markets',icon:ICON.markets},
+  {id:'chart',label:'Charts',icon:ICON.chart},
+  {id:'signals',label:'Signals',icon:ICON.signal,pro:true},
+  {id:'news',label:'News',icon:ICON.news},
+  {id:'calendar',label:'Calendar',icon:ICON.cal},
+  {id:'portfolio',label:'Portfolio',icon:ICON.portfolio},
+  {id:'alerts',label:'Alerts',icon:ICON.alert},
+  {id:'ideas',label:'Saved ideas',icon:ICON.idea},
+  {id:'settings',label:'Settings',icon:ICON.settings},
+];
+function go(view){
+  state.view=view; state.sidebarOpen=false; state.notifOpen=false;
+  if(location.hash.slice(1)!==view) history.replaceState(null,'','#'+view);
+  renderApp();
+}
+function openSymbol(sym){ state.symbol=sym; state.view='chart'; renderApp(); }
+
+/* ===========================================================================
+   AUTH GATE
+   =========================================================================== */
+let authTab='login';
+function renderGate(opts={}){
+  const root=document.getElementById('root');
+  const overlay=!!opts.overlay;
+  root.querySelectorAll('.gate').forEach(g=>g.remove());   // never stack gates
+  if(!overlay) clear(root);
+
+  const emailIn=el('input',{class:'input',type:'email',placeholder:'you@email.com',autocomplete:'email'});
+  const passIn=el('input',{class:'input',type:'password',placeholder:'••••••••',autocomplete: authTab==='login'?'current-password':'new-password'});
+  const form=el('div',{});
+
+  async function submit(){
+    form.querySelectorAll('.form-err').forEach(e=>e.remove());
+    const email=emailIn.value.trim(), password=passIn.value;
+    if(!validEmail(email)) return showFormError(form,'Enter a valid email address.');
+    if(password.length<6)  return showFormError(form,'Password must be at least 6 characters.');
+    emailIn.disabled=passIn.disabled=submitBtn.disabled=true;
+    clear(submitBtn); submitBtn.appendChild(el('span',{class:'spinner',style:{width:'16px',height:'16px',margin:'0',borderWidth:'2px'}}));
+    try{
+      const fn = authTab==='login'?api.login:api.register;
+      const res= await fn(email, password);
+      AUTH.user=res.user; DB.user=res.user; if(res.token) AUTH.token=res.token;
+      const fresh = authTab==='register';
+      bootApp();
+      if(fresh && !hasPro(currentUser())) setTimeout(()=>openUpgrade({welcome:true}), 250);
+    }catch(e){
+      emailIn.disabled=passIn.disabled=submitBtn.disabled=false;
+      clear(submitBtn); submitBtn.appendChild(document.createTextNode(authTab==='login'?'Sign in':'Create account'));
+      showFormError(form, e.code==='BACKEND_OFFLINE'?'Backend not connected yet — sign-in needs the live API.':e.message);
+    }
+  }
+  const submitBtn=el('button',{class:'btn btn-primary',style:{width:'100%'},onclick:submit}, authTab==='login'?'Sign in':'Create account');
+  const tabs=el('div',{class:'tabs'},
+    el('button',{class:authTab==='login'?'active':'',onclick:()=>{authTab='login';renderGate(opts);}},'Sign in'),
+    el('button',{class:authTab==='register'?'active':'',onclick:()=>{authTab='register';renderGate(opts);}},'Create account')
+  );
+  form.append(
+    tabs,
+    el('div',{class:'field'}, el('label',{text:'Email'}), emailIn),
+    el('div',{class:'field'}, el('label',{text:'Password'}), passIn),
+    submitBtn,
+    el('div',{style:{marginTop:'16px'}}, disclaimerBox('Educational market context only. By continuing you agree this is not financial advice.'))
+  );
+  form.addEventListener('keydown',e=>{ if(e.key==='Enter') submit(); });
+
+  root.appendChild(el('div',{class:overlay?'gate gate-overlay':'gate'},
+    el('div',{class:'gate-card'},
+      el('div',{class:'gate-brand'},
+        brandMark(),
+        el('div',{}, el('div',{class:'brand-name',text:'Quantli'}), el('div',{class:'brand-tag',text:'Market intelligence'}))
+      ),
+      el('div',{class:'page-sub',style:{textAlign:'center',marginBottom:'22px'},text: authTab==='login'?'Sign in to your workspace.':'Create an account, then start a free trial or upgrade.'}),
+      el('div',{class:'card'}, form),
+      el('div',{class:'footer-links',style:{marginTop:'16px'}},
+        el('button',{onclick:()=>openLegal('terms')},'Terms'),
+        el('button',{onclick:()=>openLegal('privacy')},'Privacy'),
+        el('button',{onclick:()=>openLegal('risk')},'Risk Disclosure'))
+    )
+  ));
+}
+
+/* ===========================================================================
+   APP SHELL
+   =========================================================================== */
+function renderApp(){
+  const root=document.getElementById('root'); clear(root);
+  const app=el('div',{class:'app'});
+  const authed=isAuthed();
+  const pro=hasPro(currentUser());
+
+  // sidebar
+  const nav=el('nav',{class:'nav'});
+  nav.appendChild(el('div',{class:'nav-label',text:'Workspace'}));
+  for(const v of VIEWS){
+    const item=el('button',{class:'nav-item'+(state.view===v.id?' active':''),onclick:()=>go(v.id)},
+      svgIcon(v.icon,'icon ic'), el('span',{text:v.label}));
+    if(v.id==='alerts'){ const cnt=DB.notifications.filter(n=>!n.read).length; if(cnt) item.appendChild(el('span',{class:'nav-badge',text:String(cnt)})); }
+    if(v.pro && !pro) item.appendChild(svgIcon(ICON.lock,'icon nav-lock'));
+    nav.appendChild(item);
+  }
+  const sidebar=el('aside',{class:'sidebar'+(state.sidebarOpen?' open':'')},
+    el('div',{class:'brand'},
+      brandMark(),
+      el('div',{}, el('div',{class:'brand-name',text:'Quantli'}), el('div',{class:'brand-tag',text:'Market intelligence'}))
+    ),
+    nav,
+    el('div',{class:'side-foot'}, planCard())
+  );
+
+  // topbar
+  const tickerInner=el('div',{class:'ticker'});
+  const topbar=el('header',{class:'topbar'},
+    el('button',{class:'icon-btn menu-btn',onclick:()=>{state.sidebarOpen=!state.sidebarOpen;renderApp();}}, svgIcon(ICON.menu)),
+    el('div',{class:'ticker-wrap'}, tickerInner),
+    el('div',{class:'top-actions'},
+      (()=>{ const b=el('button',{class:'icon-btn',onclick:()=>{state.notifOpen=!state.notifOpen;renderApp();}}, svgIcon(ICON.bell));
+        if(DB.notifications.some(n=>!n.read)) b.appendChild(el('span',{class:'dot'})); return b; })(),
+      el('div',{class:'avatar',text:(currentUser()?.email||'U')[0].toUpperCase()})
+    )
+  );
+
+  const content=el('main',{class:'content'});
+  const main=el('div',{class:'main'},
+    USE_MOCK ? demoBanner() : null,
+    topbar,
+    content,
+    footer()
+  );
+
+  app.appendChild(sidebar); app.appendChild(main); root.appendChild(app);
+  if(state.sidebarOpen) root.appendChild(el('div',{class:'scrim',onclick:()=>{state.sidebarOpen=false;renderApp();}}));
+  if(state.notifOpen) main.appendChild(notifPanel());
+
+  // populate ticker (own loader; failure just leaves it empty)
+  api.quotes(Object.keys(UNIVERSE)).then(qs=>{
+    const make=()=> qs.map(q=>el('span',{class:'tick'},
+      el('span',{class:'tick-sym',text:q.symbol}),
+      el('span',{class:'tick-px mono',text:fmtMoney(q.price,q.currency)}),
+      el('span',{class:(q.changePct>=0?'pos':'neg')+' mono',style:{fontSize:'11px'},text:fmtPct(q.changePct)})
+    ));
+    clear(tickerInner); make().forEach(n=>tickerInner.appendChild(n)); make().forEach(n=>tickerInner.appendChild(n));
+  }).catch(()=>{});
+
+  renderView(state.view, content);
+
+  // Auth gate: keep private data behind a sign-in overlay until authenticated.
+  if(!authed) renderGate({overlay:true});
+}
+function demoBanner(){
+  return el('div',{class:'demo-banner'},
+    svgIcon(ICON.info,'icon'),
+    el('span',{text:'Demo Mode — sample data, not live market data.'}),
+    el('span',{class:'mute',style:{fontWeight:'400'},text:'Set'}),
+    el('code',{text:'USE_MOCK = false'}),
+    el('span',{class:'mute',style:{fontWeight:'400'},text:'with the backend to go live.'})
+  );
+}
+function footer(){
+  return el('footer',{class:'footer'},
+    el('div',{class:'footer-line',text:COMPANY_LINE}),
+    el('div',{class:'footer-links'},
+      el('button',{onclick:()=>openLegal('terms')},'Terms'),
+      el('button',{onclick:()=>openLegal('privacy')},'Privacy'),
+      el('button',{onclick:()=>openLegal('risk')},'Risk Disclosure'),
+      el('span',{class:'mute',text:'·'}),
+      el('span',{class:'mute',text:'Educational context, not financial advice.'})
+    )
+  );
+}
+
+function planCard(){
+  const m=planMeta(currentUser());
+  const card=el('div',{class:'card',style:{padding:'13px'}});
+  card.appendChild(el('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'10px'}},
+    el('div',{},
+      el('div',{style:{fontWeight:'600',fontSize:'13px'},text: m.label==='Pro'?'Quantli Pro': m.label==='Free trial'?'Free trial':'Quantli'}),
+      el('div',{class:'mute',style:{fontSize:'11px'},text:m.sub})),
+    el('span',{class:'pill '+m.tone,text:m.label})
+  ));
+  if(m.cta==='upgrade')
+    card.appendChild(el('button',{class:'btn btn-primary btn-sm',style:{width:'100%'},onclick:()=>openUpgrade()},'Upgrade · $'+SUBSCRIPTION_PRICE+'/mo'));
+  else
+    card.appendChild(el('button',{class:'btn btn-sm',style:{width:'100%'},onclick:openBilling},'Manage billing'));
+  return card;
+}
+async function openBilling(){
+  try{
+    const r=await api.portal();
+    if(r.url){ window.location.href=r.url; return; }    // production: Stripe Customer Portal
+    toast(r.message||'Billing portal opens here in production.');
+  }catch(e){ toast(e.code==='BACKEND_OFFLINE'?'Connect the backend to manage billing.':e.message); }
+}
+async function doLogout(){
+  try{ await api.logout(); }catch{}
+  AUTH.user=null; AUTH.token=null; DB.user=null;
+  go('dashboard');   // re-renders the preview with the sign-in overlay
+}
+
+/* ===========================================================================
+   VIEW ROUTER
+   =========================================================================== */
+function renderView(view, c){
+  clear(c);
+  const container=el('div',{class:'container'}); c.appendChild(container);
+  ({
+    dashboard:viewDashboard, markets:viewMarkets, chart:viewChart, signals:viewSignals,
+    news:viewNews, calendar:viewCalendar, portfolio:viewPortfolio, alerts:viewAlerts,
+    ideas:viewIdeas, settings:viewSettings
+  }[view]||viewDashboard)(container);
+}
+function pageHead(title, sub, right){
+  return el('div',{class:'page-head'},
+    el('div',{}, el('h1',{class:'page-title',text:title}), sub?el('div',{class:'page-sub',text:sub}):null),
+    right||null
+  );
+}
+
+/* ---------------- Dashboard ---------------- */
+function viewDashboard(c){
+  c.appendChild(pageHead('Dashboard','Your market context at a glance.'));
+  const grid=el('div',{class:'grid g-3'}); c.appendChild(grid);
+
+  // Watchlist
+  const wlCard=el('div',{class:'card span-2'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title'}, svgIcon(ICON.markets,'icon'), 'Watchlist'),
+      el('button',{class:'link-btn',onclick:()=>go('markets')},'Manage')));
+  const wlBody=el('div',{}); wlCard.appendChild(wlBody); grid.appendChild(wlCard);
+  withPanel(wlBody, ()=>api.getWatchlist().then(r=>r.symbols), (syms,n)=>{ syms.forEach(q=>n.appendChild(quoteRow(q,openSymbol))); },
+    { empty:{title:'No symbols yet',msg:'Add tickers to start tracking.',action:{label:'Browse markets',onClick:()=>go('markets')}} });
+
+  // Top signals (gated preview)
+  const sigCard=el('div',{class:'card'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title'}, svgIcon(ICON.signal,'icon'), 'Context scan'),
+      el('button',{class:'link-btn',onclick:()=>go('signals')},'Open')));
+  const sigBody=el('div',{}); sigCard.appendChild(sigBody); grid.appendChild(sigCard);
+  if(!hasPro(currentUser())){ sigBody.appendChild(lockPreview()); }
+  else withPanel(sigBody, ()=>api.scan(), (list,n)=>{ list.slice(0,4).forEach(s=>n.appendChild(scanRow(s))); });
+
+  // News
+  const newsCard=el('div',{class:'card span-2'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title'}, svgIcon(ICON.news,'icon'), 'Latest news'),
+      el('button',{class:'link-btn',onclick:()=>go('news')},'All news')));
+  const newsBody=el('div',{}); newsCard.appendChild(newsBody); grid.appendChild(newsCard);
+  withPanel(newsBody, ()=>api.news(null,4).then(r=>r.items), (items,n)=>items.forEach(it=>n.appendChild(newsItem(it))));
+
+  // Calendar peek
+  const calCard=el('div',{class:'card'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title'}, svgIcon(ICON.cal,'icon'), 'Today'),
+      el('button',{class:'link-btn',onclick:()=>go('calendar')},'Calendar')));
+  const calBody=el('div',{}); calCard.appendChild(calBody); grid.appendChild(calCard);
+  withPanel(calBody, ()=>api.econCal().then(r=>r.events), (ev,n)=>ev.slice(0,4).forEach(e=>n.appendChild(econRow(e))));
+}
+function scanRow(s){
+  return el('button',{class:'row',style:{width:'100%',border:'none',background:'none',textAlign:'left',borderBottom:'1px solid var(--border)'},onclick:()=>{state.symbol=s.symbol;go('signals');}},
+    el('div',{class:'row-main'}, el('div',{class:'row-sym',text:s.symbol}), el('div',{class:'row-name',text:s.topReason}),
+      el('div',{class:'updated-tag',style:{marginTop:'2px'},text:'Updated '+timeAgo(s.asOf)})),
+    el('div',{style:{textAlign:'right'}}, el('div',{class:'mono',style:{fontSize:'15px',fontWeight:'600'},text:String(s.score)}),
+      el('span',{class:'pill '+s.label.tone,style:{fontSize:'10px',marginTop:'2px'},text:s.label.text.split(' ')[0]}))
+  );
+}
+function lockPreview(){
+  return el('div',{class:'lock-overlay'},
+    svgIcon(ICON.lock,'icon lock-ic'),
+    el('div',{class:'state-title',text:'Signals are a Pro feature'}),
+    el('div',{class:'state-msg',text:'Unlock the technical-context scan across your watchlist.'}),
+    el('button',{class:'btn btn-primary btn-sm',onclick:()=>openUpgrade()},'Upgrade · $'+SUBSCRIPTION_PRICE+'/mo')
+  );
+}
+
+/* ---------------- Markets ---------------- */
+function viewMarkets(c){
+  const searchIn=el('input',{class:'input mono',placeholder:'Search symbol (e.g. AAPL, BTC-USD)…',style:{maxWidth:'320px'}});
+  c.appendChild(pageHead('Markets','Add symbols to your watchlist.',
+    el('div',{style:{display:'flex',gap:'10px'}}, searchIn,
+      el('button',{class:'btn btn-primary',onclick:add}, svgIcon(ICON.plus,'icon'),'Add'))));
+  async function add(){ const s=searchIn.value.trim().toUpperCase(); if(!s) return;
+    try{ await api.addWatch(s); searchIn.value=''; viewMarkets(c); }
+    catch(e){ const er=el('div',{class:'err-msg',style:{maxWidth:'420px'},text:e.message}); c.insertBefore(er,c.children[1]); setTimeout(()=>er.remove(),3500); } }
+  searchIn.addEventListener('keydown',e=>{ if(e.key==='Enter') add(); });
+
+  const card=el('div',{class:'card'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title',text:'Your watchlist'})));
+  const body=el('div',{}); card.appendChild(body); c.appendChild(card);
+  withPanel(body, ()=>api.getWatchlist().then(r=>r.symbols), (syms,n)=>{
+    syms.forEach(q=>{
+      const row=el('div',{class:'row'},
+        el('div',{class:'row-main'}, el('div',{class:'row-sym',text:q.symbol}), el('div',{class:'row-name',text:q.name})),
+        el('div',{class:'row-px mono',text:fmtMoney(q.price,q.currency)}),
+        el('div',{class:'row-chg '+(q.changePct>=0?'pos':'neg'),text:fmtPct(q.changePct)}),
+        el('button',{class:'btn btn-sm btn-ghost',onclick:()=>openSymbol(q.symbol)},'Chart'),
+        el('button',{class:'icon-btn btn-danger',style:{width:'32px',height:'32px'},onclick:async()=>{ await api.delWatch(q.symbol); viewMarkets(c); }}, svgIcon(ICON.trash,'icon'))
+      );
+      n.appendChild(row);
+    });
+  }, { empty:{title:'Watchlist empty',msg:'Search a symbol above to add it.'} });
+}
+
+/* ---------------- Charts ---------------- */
+function viewChart(c){
+  const ranges=['1M','3M','6M','1Y'];
+  const seg=el('div',{class:'seg'}, ...ranges.map(r=>el('button',{class:state.chartRange===r?'active':'',onclick:()=>{state.chartRange=r;uiPrefs.set('chartRange',r);viewChart(c);}},r)));
+  c.appendChild(pageHead(state.symbol, UNIVERSE[state.symbol]?.name||'Price chart', seg));
+
+  const head=el('div',{class:'card',style:{marginBottom:'16px'}});
+  const headBody=el('div',{}); head.appendChild(headBody); c.appendChild(head);
+  withPanel(headBody, ()=>api.quotes([state.symbol]).then(a=>a[0]), (q,n)=>{
+    n.appendChild(el('div',{style:{display:'flex',alignItems:'baseline',gap:'16px',flexWrap:'wrap'}},
+      el('div',{class:'stat',text:fmtMoney(q.price,q.currency)}),
+      el('span',{class:'pill '+(q.changePct>=0?'up':'down'),text:fmtPct(q.changePct)+' ('+(q.change>=0?'+':'')+q.change+')'}),
+      el('span',{class:'mute',style:{fontSize:'12px'},text:'as of '+timeAgo(q.asOf)+(USE_MOCK?' · MOCK':'')})
+    ));
+  });
+
+  const chCard=el('div',{class:'card'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title'}, svgIcon(ICON.chart,'icon'), 'Price'),
+      el('span',{class:'pill brand',style:{fontSize:'10px'},text:'50-DMA overlay'})));
+  const chBody=el('div',{class:'chart-box'}); chCard.appendChild(chBody); c.appendChild(chCard);
+  withPanel(chBody, ()=>api.chart(state.symbol, state.chartRange), (d,n)=>{ n.appendChild(candleChart(d.candles)); });
+
+  // mini signal link
+  c.appendChild(el('div',{style:{marginTop:'16px'}},
+    el('button',{class:'btn',onclick:()=>{go('signals');}}, svgIcon(ICON.signal,'icon'),'View technical context for '+state.symbol)));
+}
+
+/* ---------------- Signals ---------------- */
+function viewSignals(c){
+  const picker=el('select',{class:'input mono',style:{maxWidth:'200px'},onchange:e=>{state.symbol=e.target.value;viewSignals(c);}},
+    ...Object.keys(UNIVERSE).map(s=>el('option',{value:s,selected:s===state.symbol?'selected':null},s)));
+  c.appendChild(pageHead('Signals','Transparent, rules-based technical context — not advice.', picker));
+
+  if(!hasPro(currentUser())){
+    c.appendChild(el('div',{class:'card'}, lockPreview())); return;
+  }
+  const card=el('div',{class:'card'});
+  const body=el('div',{}); card.appendChild(body); c.appendChild(card);
+  withPanel(body, ()=>api.signal(state.symbol), (sig,n)=>{
+    n.appendChild(el('div',{class:'card-head'},
+      el('div',{class:'card-title',text:sig.symbol+' · technical context score'}),
+      el('span',{class:'pill '+sig.label.tone,text:sig.label.text})
+    ));
+    n.appendChild(el('div',{class:'sig-score'},
+      el('span',{class:'sig-num '+(sig.label.tone==='up'?'pos':sig.label.tone==='down'?'neg':''),text:String(sig.score)}),
+      el('span',{class:'mute',text:'/ 100'})
+    ));
+    const fill=el('div',{class:'gauge-fill',style:{width:sig.score+'%',background: sig.label.tone==='warn'?'var(--warn)':sig.label.tone==='up'?'var(--up)':sig.label.tone==='down'?'var(--down)':'var(--brand)'}});
+    n.appendChild(el('div',{class:'gauge'}, fill));
+    n.appendChild(el('div',{class:'mute',style:{fontSize:'11.5px',marginBottom:'4px'},text:'Higher = more technically extended. This describes posture, not a recommendation to act.'}));
+    n.appendChild(el('div',{class:'updated-tag',style:{marginBottom:'10px'},text:'Updated '+timeAgo(sig.asOf)+(USE_MOCK?' · demo data':'')}));
+
+    n.appendChild(el('div',{class:'divider'}));
+    sig.components.forEach(comp=>{
+      n.appendChild(el('div',{class:'comp'},
+        el('div',{class:'comp-name',text:comp.name}),
+        el('div',{class:'comp-val',text:comp.raw}),
+        el('div',{class:'comp-interp',text:comp.interp}),
+        el('div',{class:'comp-bar'}, el('div',{style:{width:comp.score+'%'}}))
+      ));
+    });
+    n.appendChild(renderCitations(sig.citations));
+    n.appendChild(el('div',{style:{marginTop:'14px'}}, disclaimerBox(sig.disclaimer)));
+  });
+}
+
+/* ---------------- News ---------------- */
+function newsItem(it){
+  const tone = it.sentiment==='positive'?'up':it.sentiment==='negative'?'down':'neutral';
+  return el('a',{class:'news-item',href:it.url,target:'_blank',rel:'noopener'},
+    el('div',{class:'news-title',text:it.title}),
+    el('div',{class:'news-meta'},
+      el('span',{text:it.source}), el('span',{text:'·'}),
+      el('span',{text:timeAgo(it.publishedAt)}),
+      ...(it.symbols||[]).map(s=>el('span',{class:'pill '+tone,style:{fontSize:'10px'},text:s}))
+    )
+  );
+}
+function viewNews(c){
+  c.appendChild(pageHead('News','Headlines linked to their original source.'));
+  const card=el('div',{class:'card'});
+  const body=el('div',{}); card.appendChild(body); c.appendChild(card);
+  withPanel(body, ()=>api.news(null,20).then(r=>r.items), (items,n)=>items.forEach(it=>n.appendChild(newsItem(it))),
+    { empty:{title:'No news right now',msg:'Check back shortly.'} });
+}
+
+/* ---------------- Calendar ---------------- */
+function econRow(e){
+  const imp=el('span',{class:'cal-imp'}); for(let i=0;i<3;i++) imp.appendChild(el('i',{class:i<e.importance?'on':''}));
+  return el('div',{class:'cal-row'},
+    el('div',{class:'cal-time',text:e.time}),
+    el('div',{}, el('div',{style:{fontWeight:'500',fontSize:'13px'},text:e.title}),
+      el('div',{class:'mute',style:{fontSize:'11px'},text:e.country})),
+    el('div',{style:{display:'flex',alignItems:'center',gap:'12px'}}, imp,
+      el('div',{class:'cal-vals'}, el('span',{},'F: ',el('b',{text:e.forecast})), el('span',{},'P: ',el('b',{text:e.previous}))))
+  );
+}
+function earnRow(e){
+  return el('div',{class:'cal-row'},
+    el('div',{class:'row-sym',text:e.symbol}),
+    el('div',{}, el('div',{style:{fontWeight:'500',fontSize:'13px'},text:e.company}), el('div',{class:'mute',style:{fontSize:'11px'},text:e.date})),
+    el('div',{class:'cal-vals'}, el('span',{},'EPS est: ',el('b',{text:e.epsEstimate})), el('span',{},'Rev est: ',el('b',{text:e.revenueEstimate})))
+  );
+}
+function viewCalendar(c){
+  const seg=el('div',{class:'seg'},
+    el('button',{class:state.calTab==='economic'?'active':'',onclick:()=>{state.calTab='economic';uiPrefs.set('calTab','economic');viewCalendar(c);}},'Economic'),
+    el('button',{class:state.calTab==='earnings'?'active':'',onclick:()=>{state.calTab='earnings';uiPrefs.set('calTab','earnings');viewCalendar(c);}},'Earnings'));
+  c.appendChild(pageHead('Calendar','Upcoming economic releases and earnings.', seg));
+  const card=el('div',{class:'card'});
+  const body=el('div',{}); card.appendChild(body); c.appendChild(card);
+  if(state.calTab==='economic')
+    withPanel(body, ()=>api.econCal().then(r=>r.events), (ev,n)=>ev.forEach(e=>n.appendChild(econRow(e))),
+      { empty:{title:'No events scheduled',msg:'Nothing on the economic calendar.'} });
+  else
+    withPanel(body, ()=>api.earnCal().then(r=>r.events), (ev,n)=>ev.forEach(e=>n.appendChild(earnRow(e))),
+      { empty:{title:'No earnings scheduled',msg:'No companies reporting in this window.'} });
+}
+
+/* ---------------- Portfolio ---------------- */
+function viewPortfolio(c){
+  const fileIn=el('input',{type:'file',accept:'.csv,text/csv',style:{display:'none'},
+    onchange:e=>{ const f=e.target.files[0]; if(f) importPortfolioCSV(f, ()=>viewPortfolio(c)); e.target.value=''; }});
+  c.appendChild(pageHead('Portfolio','Positions valued live against current quotes.',
+    el('div',{style:{display:'flex',gap:'10px'}},
+      el('button',{class:'btn',onclick:()=>fileIn.click()}, svgIcon(ICON.portfolio,'icon'),'Import CSV'),
+      el('button',{class:'btn btn-primary',onclick:()=>openAddPosition(c)}, svgIcon(ICON.plus,'icon'),'Add position'))));
+  c.appendChild(fileIn);
+  const sumCard=el('div',{class:'card',style:{marginBottom:'16px'}}); const sumBody=el('div',{}); sumCard.appendChild(sumBody); c.appendChild(sumCard);
+  const posCard=el('div',{class:'card'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title',text:'Holdings'})));
+  const posBody=el('div',{}); posCard.appendChild(posBody); c.appendChild(posCard);
+
+  withPanel(sumBody, ()=>api.getPortfolio(), (d,n)=>{
+    const up=d.summary.pnl>=0;
+    n.appendChild(el('div',{style:{display:'flex',gap:'40px',flexWrap:'wrap',alignItems:'baseline'}},
+      el('div',{}, el('div',{class:'mute',style:{fontSize:'11px',marginBottom:'4px'},text:'TOTAL VALUE'}), el('div',{class:'stat',text:fmtMoney(d.summary.total)})),
+      el('div',{}, el('div',{class:'mute',style:{fontSize:'11px',marginBottom:'4px'},text:'UNREALIZED P/L'}),
+        el('div',{class:'stat '+(up?'pos':'neg'),text:(up?'+':'')+fmtMoney(d.summary.pnl)+'  ('+fmtPct(d.summary.pnlPct)+')'}))
+    ));
+  }, {});
+  withPanel(posBody, ()=>api.getPortfolio().then(d=>d.positions), (positions,n)=>{
+    positions.forEach(p=>{
+      const up=p.pnl>=0;
+      n.appendChild(el('div',{class:'row'},
+        el('div',{class:'row-main'}, el('div',{class:'row-sym',text:p.symbol}),
+          el('div',{class:'row-name mono',text:p.quantity+' @ '+fmtMoney(p.costBasis)})),
+        el('div',{style:{textAlign:'right'}}, el('div',{class:'mono',style:{fontSize:'13.5px'},text:fmtMoney(p.marketValue)}),
+          el('div',{class:'mono '+(up?'pos':'neg'),style:{fontSize:'12px'},text:(up?'+':'')+fmtMoney(p.pnl)+' ('+fmtPct(p.pnlPct)+')'})),
+        el('button',{class:'icon-btn btn-danger',style:{width:'32px',height:'32px'},onclick:async()=>{await api.delPosition(p.id);viewPortfolio(c);}}, svgIcon(ICON.trash,'icon'))
+      ));
+    });
+  }, { empty:{title:'No positions',msg:'Add a holding to track its live value.'} });
+}
+function openAddPosition(c){
+  const symIn=el('select',{class:'input mono'}, ...Object.keys(UNIVERSE).map(s=>el('option',{value:s},s)));
+  const qtyIn=el('input',{class:'input mono',type:'number',step:'any',min:'0',placeholder:'0'});
+  const cbIn=el('input',{class:'input mono',type:'number',step:'any',min:'0',placeholder:'0.00'});
+  const body=el('div',{},
+    el('div',{class:'field'}, el('label',{text:'Symbol'}), symIn),
+    el('div',{class:'field'}, el('label',{text:'Quantity'}), qtyIn),
+    el('div',{class:'field'}, el('label',{text:'Cost basis (per unit)'}), cbIn),
+    el('button',{class:'btn btn-primary',style:{width:'100%'},onclick:async()=>{
+      const q=parseFloat(qtyIn.value), cb=parseFloat(cbIn.value);
+      if(!(q>0)) return showFormError(body,'Enter a quantity greater than 0.');
+      if(!(cb>=0)) return showFormError(body,'Enter a valid cost basis (0 or more).');
+      try{ await api.addPosition({symbol:symIn.value,quantity:q,costBasis:cb}); closeModal(); viewPortfolio(c); }
+      catch(e){ showFormError(body, e.message); }
+    }},'Add position')
+  );
+  modal('Add position','Track a holding against live quotes.', body);
+}
+// Defensive CSV import: size/row/column caps + formula-injection rejection.
+async function importPortfolioCSV(file, onDone){
+  if(file.size > 1000000){ toast('That file is too large (max 1 MB).'); return; }
+  let text='';
+  try{ text=await file.text(); }catch{ toast('Couldn\u2019t read that file.'); return; }
+  const rows=text.split(/\r?\n/).map(r=>r.trim()).filter(Boolean);
+  if(rows.length>501){ toast('Too many rows (max 500).'); return; }
+  let start=0, symI=0, qtyI=1, cbI=2;
+  const head=(rows[0]||'').toLowerCase();
+  if(/symbol|ticker/.test(head) && /(qty|quantity|shares|amount)/.test(head)){
+    const cols=head.split(',').map(s=>s.trim());
+    symI=cols.findIndex(c=>/symbol|ticker/.test(c));
+    qtyI=cols.findIndex(c=>/qty|quantity|shares|amount/.test(c));
+    cbI =cols.findIndex(c=>/cost|basis|price|avg/.test(c));
+    if(cbI<0) cbI=2;
+    start=1;
+  }
+  let ok=0, skipped=0; const reasons=new Set();
+  for(let i=start;i<rows.length;i++){
+    const cells=rows[i].split(',');
+    if(cells.length>12){ skipped++; reasons.add('too many columns'); continue; }
+    if(cells.some(isFormulaInjection)){ skipped++; reasons.add('rejected unsafe cell'); continue; }
+    const sym=cleanSymbol(cells[symI]);
+    const qty=parseFloat(cells[qtyI]); const cb=parseFloat(cells[cbI]);
+    if(!sym){ skipped++; reasons.add('missing symbol'); continue; }
+    if(!(qty>0)){ skipped++; reasons.add('bad quantity'); continue; }
+    if(!(cb>=0)){ skipped++; reasons.add('bad cost basis'); continue; }
+    try{ await api.addPosition({symbol:sym, quantity:qty, costBasis:cb}); ok++; }
+    catch(e){ skipped++; reasons.add(e.code==='UNKNOWN_SYMBOL'?'unknown symbol':'rejected by server'); }
+  }
+  toast('Imported '+ok+(skipped?(' · skipped '+skipped+' ('+[...reasons].slice(0,2).join(', ')+')'):''), ok?'ok':undefined);
+  onDone&&onDone();
+}
+
+/* ---------------- Alerts ---------------- */
+function viewAlerts(c){
+  c.appendChild(pageHead('Alerts','Price alerts evaluated server-side; triggers include source data.',
+    el('button',{class:'btn btn-primary',onclick:()=>openAddAlert(c)}, svgIcon(ICON.plus,'icon'),'New alert')));
+  const card=el('div',{class:'card'}, el('div',{class:'card-head'}, el('div',{class:'card-title',text:'Active alerts'})));
+  const body=el('div',{}); card.appendChild(body); c.appendChild(card);
+  withPanel(body, ()=>api.getAlerts().then(r=>r.alerts), (alerts,n)=>{
+    alerts.forEach(a=>{
+      n.appendChild(el('div',{class:'row'},
+        el('div',{class:'row-main'},
+          el('div',{class:'row-sym',text:a.symbol}),
+          el('div',{class:'row-name mono',text:'Notify when price '+a.operator+' '+fmtMoney(a.threshold)})),
+        el('span',{class:'pill '+(a.active?'brand':'neutral'),text:a.active?'Active':'Paused'}),
+        el('button',{class:'icon-btn btn-danger',style:{width:'32px',height:'32px'},onclick:async()=>{await api.delAlert(a.id);viewAlerts(c);}}, svgIcon(ICON.trash,'icon'))
+      ));
+    });
+  }, { empty:{title:'No alerts',msg:'Create an alert to get notified on price moves.'} });
+  c.appendChild(el('div',{style:{marginTop:'16px'}}, disclaimerBox('Alerts are informational. A triggered alert is not a recommendation to act.')));
+}
+function openAddAlert(c){
+  const symIn=el('select',{class:'input mono'}, ...Object.keys(UNIVERSE).map(s=>el('option',{value:s},s)));
+  const opIn=el('select',{class:'input mono'}, el('option',{value:'>'},'rises above ( > )'), el('option',{value:'<'},'falls below ( < )'));
+  const thIn=el('input',{class:'input mono',type:'number',step:'any',min:'0',placeholder:'0.00'});
+  const body=el('div',{},
+    el('div',{class:'field'}, el('label',{text:'Symbol'}), symIn),
+    el('div',{class:'field'}, el('label',{text:'Condition'}), opIn),
+    el('div',{class:'field'}, el('label',{text:'Threshold price'}), thIn),
+    el('button',{class:'btn btn-primary',style:{width:'100%'},onclick:async()=>{
+      const th=parseFloat(thIn.value);
+      if(!(th>0)) return showFormError(body,'Enter a threshold price greater than 0.');
+      try{ await api.addAlert({symbol:symIn.value,type:'price',operator:opIn.value,threshold:th}); closeModal(); viewAlerts(c); }
+      catch(e){ showFormError(body, e.message); }
+    }},'Create alert')
+  );
+  modal('New price alert','We evaluate this against fresh quotes and cite the trigger price.', body);
+}
+
+/* ---------------- Saved ideas ---------------- */
+function viewIdeas(c){
+  c.appendChild(pageHead('Saved ideas','Your own notes — kept private to your account.',
+    el('button',{class:'btn btn-primary',onclick:()=>openAddIdea(c)}, svgIcon(ICON.plus,'icon'),'New note')));
+  const card=el('div',{class:'card'}); const body=el('div',{}); card.appendChild(body); c.appendChild(card);
+  withPanel(body, ()=>api.getIdeas().then(r=>r.ideas), (ideas,n)=>{
+    ideas.forEach(i=>{
+      n.appendChild(el('div',{class:'row',style:{alignItems:'flex-start'}},
+        el('span',{class:'pill brand',style:{marginTop:'2px'},text:i.symbol}),
+        el('div',{class:'row-main'}, el('div',{style:{fontSize:'13.5px'},text:i.note}),
+          el('div',{class:'mute',style:{fontSize:'11px',marginTop:'4px'},text:timeAgo(new Date(i.createdAt).toISOString())})),
+        el('button',{class:'icon-btn btn-danger',style:{width:'32px',height:'32px'},onclick:async()=>{await api.delIdea(i.id);viewIdeas(c);}}, svgIcon(ICON.trash,'icon'))
+      ));
+    });
+  }, { empty:{title:'No saved ideas',msg:'Jot down a thesis or a level to watch.'} });
+}
+function openAddIdea(c){
+  const symIn=el('select',{class:'input mono'}, ...Object.keys(UNIVERSE).map(s=>el('option',{value:s},s)));
+  const noteIn=el('textarea',{class:'input',rows:'4',maxlength:'280',placeholder:'Your note…',style:{resize:'vertical',fontFamily:'inherit'}});
+  const body=el('div',{},
+    el('div',{class:'field'}, el('label',{text:'Symbol'}), symIn),
+    el('div',{class:'field'}, el('label',{text:'Note'}), noteIn),
+    el('button',{class:'btn btn-primary',style:{width:'100%'},onclick:async()=>{
+      const note=cleanText(noteIn.value, 280);
+      if(!note) return showFormError(body,'Write a short note to save.');
+      try{ await api.addIdea({symbol:symIn.value,note}); closeModal(); viewIdeas(c); }
+      catch(e){ showFormError(body, e.message); }
+    }},'Save note')
+  );
+  modal('New idea','', body);
+}
+
+/* ---------------- Settings ---------------- */
+function viewSettings(c){
+  c.appendChild(pageHead('Settings','Account, notifications, and subscription.'));
+  const grid=el('div',{class:'grid g-2'}); c.appendChild(grid);
+
+  // account + subscription
+  const m=planMeta(currentUser());
+  const acc=el('div',{class:'card'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title',text:'Account'})));
+  acc.appendChild(el('div',{class:'kv'}, el('span',{text:'Email'}), el('span',{class:'v',text:currentUser()?.email||'—'})));
+  acc.appendChild(el('div',{class:'kv'}, el('span',{text:'Plan'}),
+    el('span',{style:{display:'flex',alignItems:'center',gap:'8px'}},
+      el('span',{class:'pill '+m.tone,text:m.label}),
+      el('span',{class:'mute',style:{fontSize:'12px'},text:m.sub}))));
+  const subRow=el('div',{style:{marginTop:'14px',display:'flex',gap:'10px',flexWrap:'wrap'}});
+  if(m.cta==='upgrade')
+    subRow.appendChild(el('button',{class:'btn btn-primary',onclick:()=>openUpgrade()},'Upgrade · $'+SUBSCRIPTION_PRICE+'/mo'));
+  else
+    subRow.appendChild(el('button',{class:'btn',onclick:openBilling},'Manage billing'));
+  subRow.appendChild(el('button',{class:'btn',onclick:doLogout}, svgIcon(ICON.logout,'icon'),'Sign out'));
+  acc.appendChild(subRow);
+  grid.appendChild(acc);
+
+  // notifications
+  const notif=el('div',{class:'card'},
+    el('div',{class:'card-head'}, el('div',{class:'card-title',text:'Notifications'})));
+  const body=el('div',{}); notif.appendChild(body); grid.appendChild(notif);
+  withPanel(body, ()=>api.getSettings().then(r=>r.settings), (s,n)=>{
+    n.appendChild(toggleRow('Alert notifications','Get notified when a price alert triggers.', s.notifyAlerts, async v=>{ await api.putSettings({notifyAlerts:v}); }));
+    n.appendChild(toggleRow('Signal updates','Notify on notable technical-context shifts.', s.notifySignals, async v=>{ await api.putSettings({notifySignals:v}); }));
+  });
+}
+function toggleRow(title,sub,on,onChange){
+  const sw=el('div',{class:'switch'+(on?' on':'')});
+  sw.addEventListener('click',()=>{ on=!on; sw.classList.toggle('on',on); onChange(on); });
+  return el('div',{style:{display:'flex',alignItems:'center',gap:'14px',padding:'12px 0',borderBottom:'1px solid var(--border)'}},
+    el('div',{style:{flex:'1'}}, el('div',{style:{fontWeight:'500',fontSize:'13.5px'},text:title}), el('div',{class:'mute',style:{fontSize:'12px'},text:sub})),
+    sw);
+}
+
+/* ===========================================================================
+   NOTIFICATIONS PANEL
+   =========================================================================== */
+function notifPanel(){
+  const panel=el('div',{class:'notif-panel'},
+    el('div',{class:'notif-head'}, el('div',{class:'card-title',text:'Notifications'}),
+      el('button',{class:'icon-btn',style:{width:'30px',height:'30px'},onclick:()=>{state.notifOpen=false;renderApp();}}, svgIcon(ICON.close,'icon'))));
+  const list=el('div',{class:'notif-list'}); panel.appendChild(list);
+  if(!DB.notifications.length){ list.appendChild(emptyState('All caught up','No notifications yet.')); return panel; }
+  DB.notifications.forEach(n=>{
+    const item=el('div',{class:'notif-item'+(n.read?'':' unread'),onclick:async()=>{ if(!n.read){ await api.readNotification(n.id); n.read=true; renderApp(); } }},
+      el('div',{class:'notif-ico'}, svgIcon(n.type==='alert'?ICON.alert:ICON.signal,'icon')),
+      el('div',{style:{flex:'1',minWidth:'0'}},
+        el('div',{class:'notif-title',text:n.title}),
+        el('div',{class:'notif-body',text:n.body}),
+        n.citations?.length?el('div',{class:'notif-time',text:'Source: '+n.citations[0].label+' '+n.citations[0].value+' · '+n.citations[0].source}):null,
+        el('div',{class:'notif-time',text:timeAgo(new Date(n.createdAt).toISOString())})
+      ));
+    list.appendChild(item);
+  });
+  return panel;
+}
+
+/* ===========================================================================
+   MODALS / UPGRADE
+   =========================================================================== */
+let _modalEl=null;
+function modal(title, sub, bodyNode){
+  closeModal();
+  const card=el('div',{class:'modal'},
+    el('div',{class:'modal-pad',style:{position:'relative'}},
+      el('button',{class:'icon-btn modal-close',onclick:closeModal}, svgIcon(ICON.close,'icon')),
+      el('div',{class:'modal-title',text:title}),
+      sub?el('div',{class:'modal-sub',text:sub}):el('div',{style:{height:'6px'}}),
+      bodyNode));
+  _modalEl=el('div',{class:'modal-bg',onclick:e=>{ if(e.target===_modalEl) closeModal(); }}, card);
+  document.getElementById('root').appendChild(_modalEl);
+}
+function closeModal(){ if(_modalEl){ _modalEl.remove(); _modalEl=null; } }
+
+function openUpgrade(opts={}){
+  const feat=(t)=>el('div',{style:{display:'flex',gap:'9px',alignItems:'center',padding:'7px 0'}}, svgIcon(ICON.check,'icon'), el('span',{style:{fontSize:'13.5px'},text:t}));
+  async function start(trial){
+    body.querySelectorAll('.form-err').forEach(e=>e.remove());
+    try{
+      const r=await api.checkout({ trial });
+      if(r.url){ window.location.href=r.url; return; }     // production: Stripe Checkout
+      if(USE_MOCK){
+        // DEMO ONLY — reflect state locally so the flow is explorable without Stripe.
+        const u=currentUser()||{}; u.plan='pro'; u.subscriptionStatus= trial?'trialing':'active';
+        DB.user=u; AUTH.user=u;
+        closeModal(); go('dashboard');
+        toast(trial?('Free trial started — you\u2019re on Pro.'):'You\u2019re on Quantli Pro.', 'ok');
+        return;
+      }
+      // Production with no redirect URL means a misconfiguration — never grant Pro on the client.
+      // Pro is granted only when Stripe's webhook confirms payment and updates the database.
+      showFormError(body, 'Could not start checkout. Please try again.');
+    }catch(e){ showFormError(body, e.code==='BACKEND_OFFLINE'?'Connect the backend to start checkout.':e.message); }
+  }
+  const body=el('div',{},
+    el('div',{style:{display:'flex',alignItems:'baseline',gap:'6px',margin:'4px 0 16px'}},
+      el('span',{class:'stat',style:{fontSize:'34px'},text:'$'+SUBSCRIPTION_PRICE}), el('span',{class:'mute',text:'/ month · flat fee'})),
+    feat('Technical-context signals across your watchlist'),
+    feat('Server-side price alerts with cited triggers'),
+    feat('Live portfolio valuation and P/L'),
+    feat('Economic + earnings calendar'),
+    el('div',{style:{margin:'18px 0'}}, disclaimerBox('Educational market context, not investment advice or performance promises.')),
+    el('button',{class:'btn btn-primary',style:{width:'100%',marginBottom:'8px'},onclick:()=>start(true)}, 'Start '+TRIAL_DAYS+'-day free trial'),
+    el('button',{class:'btn',style:{width:'100%'},onclick:()=>start(false)}, 'Upgrade to Pro now'),
+    el('div',{class:'mute',style:{fontSize:'11px',textAlign:'center',marginTop:'10px'},text:USE_MOCK?'Demo mode — no payment is taken. In production this opens Stripe Checkout.':'Secure payment by Stripe. Cancel anytime.'})
+  );
+  modal(opts.welcome?'Welcome to Quantli':'Upgrade to Quantli Pro',
+        opts.welcome?'Start a free trial or upgrade — one flat monthly fee.':'One flat monthly fee. No tiers, no per-trade charges.',
+        body);
+}
+
+/* ===========================================================================
+   LEGAL (placeholder pages — replace copy before launch)
+   =========================================================================== */
+function openLegal(which){
+  const docs={
+    terms:{ t:'Terms of Service', body:[
+      ['Placeholder','These placeholder terms cover the Quantli demo. Replace with your reviewed Terms of Service before launch.'],
+      ['The service','Quantli provides market data and educational technical context. It is not a broker-dealer or investment adviser and does not execute trades or hold funds.'],
+      ['No advice','Nothing in the product is personalized investment advice. You are solely responsible for your decisions.'],
+      ['Subscriptions','Paid plans renew monthly until canceled. Billing is processed by Stripe.'],
+    ]},
+    privacy:{ t:'Privacy Policy', body:[
+      ['Placeholder','Replace with your reviewed Privacy Policy before launch.'],
+      ['What we store','Account email, your watchlist, alerts, saved notes, settings, portfolio entries, notifications, and subscription status.'],
+      ['Payments','Card details are handled by Stripe; Quantli never stores card numbers.'],
+    ]},
+    risk:{ t:'Risk Disclosure', body:[
+      ['Placeholder','Replace with your reviewed Risk Disclosure before launch.'],
+      ['Market risk','Trading and investing involve substantial risk of loss. Past performance does not indicate future results.'],
+      ['Educational only','Signals and context scores are educational and computed from public price data. They are not recommendations to buy, sell, or hold.'],
+    ]},
+  };
+  const d=docs[which]||docs.terms;
+  const wrap=el('div',{class:'legal-body'});
+  d.body.forEach(([h,p])=>{ wrap.appendChild(el('h4',{text:h})); wrap.appendChild(el('p',{text:p})); });
+  wrap.appendChild(el('div',{style:{marginTop:'14px'}}, disclaimerBox(COMPANY_LINE)));
+  modal(d.t,'Placeholder — replace before launch.', wrap);
+}
+
+/* ===========================================================================
+   BOOT
+   =========================================================================== */
+function getHashView(){
+  const v=(location.hash||'#dashboard').slice(1);
+  return VIEWS.some(x=>x.id===v)?v:'dashboard';
+}
+function bootApp(){ state.view=getHashView(); renderApp(); }
+window.addEventListener('hashchange',()=>{
+  const v=getHashView();
+  if(state.view!==v){ state.view=v; state.sidebarOpen=false; state.notifOpen=false; renderApp(); }
+});
+
+function renderBackendOffline(){
+  const root=document.getElementById('root'); clear(root);
+  root.appendChild(el('div',{class:'offline'},
+    el('div',{class:'offline-card card'},
+      el('div',{class:'gate-brand',style:{marginBottom:'14px'}}, brandMark(), el('div',{class:'brand-name',text:'Quantli'})),
+      el('div',{class:'state-title',style:{fontSize:'17px'},text:'Backend not connected yet'}),
+      el('div',{class:'state-msg',style:{maxWidth:'400px'},text:'This build expects a live API at /api. Deploy the Cloudflare Functions in this project, or set USE_MOCK = true to explore the interface with sample data.'}),
+      el('button',{class:'btn',style:{marginTop:'4px'},onclick:()=>location.reload()},'Retry')
+    )
+  ));
+}
+
+async function handleCheckoutReturn(){
+  const params=new URLSearchParams(location.search);
+  const status=params.get('checkout');
+  if(status==='success'){
+    try{ const r=await api.me(); AUTH.user=r.user; DB.user=r.user; }catch{}
+    history.replaceState(null,'', location.pathname + '#dashboard');
+    state.view='dashboard';
+    toast('Payment received — welcome to Pro.', 'ok');
+  } else if(status==='cancel'){
+    history.replaceState(null,'', location.pathname + (location.hash||'#dashboard'));
+    toast('Checkout canceled — no charge was made.');
+  }
+}
+
+async function init(){
+  // restore non-sensitive UI preferences (never account data)
+  state.chartRange = uiPrefs.get('chartRange', state.chartRange);
+  state.calTab     = uiPrefs.get('calTab', state.calTab);
+
+  if (USE_MOCK){ bootApp(); return; }  // preview + sign-in overlay handled by renderApp
+
+  // production: confirm the backend is reachable and whether a session exists
+  try {
+    const r = await api.me();
+    AUTH.user = r.user; DB.user = r.user;
+    await handleCheckoutReturn();
+    bootApp();
+  } catch(e){
+    if(e.code==='BACKEND_OFFLINE' || e.code==='SERVER_ERROR'){ renderBackendOffline(); return; }
+    bootApp();  // reachable but not signed in -> preview + overlay
+  }
+}
+window.addEventListener('keydown',e=>{ if(e.key==='Escape'){ closeModal(); if(state.notifOpen){state.notifOpen=false;renderApp();} } });
+init();
+</script>
+</body>
+</html>
